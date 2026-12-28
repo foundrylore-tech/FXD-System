@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fxd system · Manual FX Workflow</title>
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -22,6 +26,7 @@
       <button type="button" role="tab" data-shell-tab="journal" aria-selected="false">3. Journal &amp; Audit</button>
     </nav>
     <div class="shell-actions">
+      <button type="button" id="shell-install" hidden>Install App</button>
       <button type="button" id="shell-backup-all" title="Export all matrix, risk, journal, and checklist data">Backup All</button>
       <label class="btn" title="Restore full suite backup JSON">Restore All<input type="file" id="shell-restore-all" accept=".json,application/json" hidden></label>
     </div>
@@ -149,6 +154,28 @@ window.__WAGFX_SHELL__ = true;
   let savedTab = 'matrix';
   try { savedTab = localStorage.getItem(TAB_KEY) || 'matrix'; } catch (e) {}
   showTab(instances[hash] ? hash : savedTab);
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+  const btn = document.getElementById('shell-install');
+  let promptEvent = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    promptEvent = e;
+    btn.hidden = false;
+  });
+  btn.addEventListener('click', () => {
+    if (!promptEvent) return;
+    promptEvent.prompt();
+    promptEvent = null;
+    btn.hidden = true;
+  });
+  window.addEventListener('appinstalled', () => { btn.hidden = true; });
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
 })();
 </script>
 </body>
