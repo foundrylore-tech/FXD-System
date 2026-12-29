@@ -1,244 +1,164 @@
-//@version=5
-// Fxd system HTF Levels + Round Numbers + ADR + Closed-Candle Bias
-// PHONE-SAFE VERSION: no line is indented, so mobile paste cannot break it.
-// Non-repainting: a candle is closed when timenow >= time_close.
-// Open candle -> use [1]. Closed candle (e.g. weekend) -> use it directly.
-indicator("Fxd system HTF Levels + ADR + Bias", shorttitle="Fxd HTF", overlay=true, max_lines_count=20, max_labels_count=20)
+//@version=6
+indicator("WagScore Test v2", shorttitle = "WagScore", overlay = true, max_bars_back = 500)
 
-// ===== 1. INPUTS =====
-bool showM = input.bool(true, "Previous Month H/L", group="Levels", inline="m")
-color colM = input.color(color.new(#a78bfa, 15), "", group="Levels", inline="m")
-bool showW = input.bool(true, "Previous Week H/L", group="Levels", inline="w")
-color colW = input.color(color.new(#38bdf8, 25), "", group="Levels", inline="w")
-bool showD = input.bool(true, "Previous Day H/L", group="Levels", inline="d")
-color colD = input.color(color.new(#94a3b8, 25), "", group="Levels", inline="d")
-bool showRN = input.bool(true, "Round numbers (2 above, 2 below)", group="Round numbers", inline="r")
-color colRN = input.color(color.new(#f59e0b, 55), "", group="Round numbers", inline="r")
-bool showRnLbl = input.bool(true, "Show round number labels (left)", group="Round numbers")
-int rnStep = input.int(50, "Step (pips)", minval=10, maxval=500, group="Round numbers")
-int lineBack = input.int(40, "Line length to the left (bars)", minval=5, maxval=400, group="Layout")
-int labelOffset = input.int(3, "HTF label offset to the right (bars)", minval=1, maxval=60, group="Layout")
-int mergePips = input.int(8, "Merge HTF labels within (pips)", minval=0, maxval=100, group="Layout")
-bool compactLbl = input.bool(false, "Compact HTF labels (hide price)", group="Layout")
-string dashPosIn = input.string("Middle Right", "Dashboard position", options=["Middle Right", "Top Right", "Bottom Right", "Bottom Left"], group="Dashboard")
-string textSizeIn = input.string("Small", "Dashboard text size", options=["Tiny", "Small", "Normal"], group="Dashboard")
-string biasModeIn = input.string("Prior Close", "Bias rule", options=["Prior Close", "SMA 20", "Both Agree"], group="Dashboard")
-int adrLen = input.int(10, "ADR length (completed days)", minval=1, maxval=60, group="Dashboard")
-int minSpace = input.int(50, "Minimum target space (pips)", minval=1, group="Dashboard")
-int adrUsePct = input.int(70, "Max % of remaining ADR for TP", minval=10, maxval=100, group="Dashboard")
-int smaLen = input.int(20, "Bias SMA length", minval=2, group="Dashboard")
+pre = input.string("OANDA", "Broker ng data", options = ["OANDA", "FX", "FX_IDC", "PEPPERSTONE"]) + ":"
+minGap = input.int(5, "Minimum gap ng valid pair", minval = 5, maxval = 12)
+showScore = input.bool(true, "Ipakita ang score table")
+showPairs = input.bool(true, "Ipakita ang valid pairs")
+sizeIn = input.string("Maliit", "Laki ng text", options = ["Pinakamaliit", "Maliit", "Normal"])
+showM = input.bool(true, "Box: Monthly (pang D1 score)")
+showW = input.bool(true, "Box: Weekly (pang H4 score)")
+showD = input.bool(true, "Box: Daily (pang H1 score)")
+showWag = input.bool(false, "Wag lines: previous M/W/D high-low (HULA)")
+boxLen = input.int(80, "Haba ng box pakaliwa (bars)", minval = 10, maxval = 500)
+txtSize = sizeIn == "Pinakamaliit" ? size.tiny : sizeIn == "Maliit" ? size.small : size.normal
 
-// ===== 2. SYMBOL AND PIP SIZE =====
-string SYM = ticker.standard(syminfo.tickerid)
-int ticksPerUnit = int(math.round(1.0 / syminfo.mintick))
-float PIP = ticksPerUnit == 100000 or ticksPerUnit == 1000 ? syminfo.mintick * 10 : syminfo.mintick
+// BOX: f_hi(c, 1) at f_hi(c, 2) = candle 2 at 3 pabalik
+f_hi(c, k) => ta.valuewhen(c, ta.highest(high, nz(ta.barssince(c), 0) + 1)[1], k)
+f_lo(c, k) => ta.valuewhen(c, ta.lowest(low, nz(ta.barssince(c), 0) + 1)[1], k)
+f_top(c) => math.max(f_hi(c, 1), f_hi(c, 2))
+f_bot(c) => math.min(f_lo(c, 1), f_lo(c, 2))
+f_where(t, b) => na(t) or na(b) ? int(na) : close > t ? 1 : close < b ? -1 : 0
+f_sig() => [f_where(f_top(timeframe.change("M")), f_bot(timeframe.change("M"))), f_where(f_top(timeframe.change("W")), f_bot(timeframe.change("W"))), f_where(math.max(high[2], high[3]), math.min(low[2], low[3]))]
+f_levels() => [f_top(timeframe.change("M")), f_bot(timeframe.change("M")), f_top(timeframe.change("W")), f_bot(timeframe.change("W")), math.max(high[2], high[3]), math.min(low[2], low[3]), f_hi(timeframe.change("M"), 0), f_lo(timeframe.change("M"), 0), f_hi(timeframe.change("W"), 0), f_lo(timeframe.change("W"), 0), high[1], low[1]]
 
-// ===== 3. HIGHER-TIMEFRAME DATA =====
-float lastHi = timenow >= time_close ? high : high[1]
-float lastLo = timenow >= time_close ? low : low[1]
-float lastClose = timenow >= time_close ? close : close[1]
-float prevClose = timenow >= time_close ? close[1] : close[2]
-float maRaw = ta.sma(close, smaLen)
-float lastMa = timenow >= time_close ? maRaw : maRaw[1]
-float adrRaw = ta.sma(high - low, adrLen)
-float lastAdr = timenow >= time_close ? adrRaw : adrRaw[1]
+[ac1, ac2, ac3] = request.security(pre + "AUDCAD", "D", f_sig(), ignore_invalid_symbol = true)
+[aj1, aj2, aj3] = request.security(pre + "AUDJPY", "D", f_sig(), ignore_invalid_symbol = true)
+[an1, an2, an3] = request.security(pre + "AUDNZD", "D", f_sig(), ignore_invalid_symbol = true)
+[au1, au2, au3] = request.security(pre + "AUDUSD", "D", f_sig(), ignore_invalid_symbol = true)
+[cj1, cj2, cj3] = request.security(pre + "CADJPY", "D", f_sig(), ignore_invalid_symbol = true)
+[ea1, ea2, ea3] = request.security(pre + "EURAUD", "D", f_sig(), ignore_invalid_symbol = true)
+[ec1, ec2, ec3] = request.security(pre + "EURCAD", "D", f_sig(), ignore_invalid_symbol = true)
+[eg1, eg2, eg3] = request.security(pre + "EURGBP", "D", f_sig(), ignore_invalid_symbol = true)
+[ej1, ej2, ej3] = request.security(pre + "EURJPY", "D", f_sig(), ignore_invalid_symbol = true)
+[en1, en2, en3] = request.security(pre + "EURNZD", "D", f_sig(), ignore_invalid_symbol = true)
+[eu1, eu2, eu3] = request.security(pre + "EURUSD", "D", f_sig(), ignore_invalid_symbol = true)
+[ga1, ga2, ga3] = request.security(pre + "GBPAUD", "D", f_sig(), ignore_invalid_symbol = true)
+[gc1, gc2, gc3] = request.security(pre + "GBPCAD", "D", f_sig(), ignore_invalid_symbol = true)
+[gj1, gj2, gj3] = request.security(pre + "GBPJPY", "D", f_sig(), ignore_invalid_symbol = true)
+[gn1, gn2, gn3] = request.security(pre + "GBPNZD", "D", f_sig(), ignore_invalid_symbol = true)
+[gu1, gu2, gu3] = request.security(pre + "GBPUSD", "D", f_sig(), ignore_invalid_symbol = true)
+[nc1, nc2, nc3] = request.security(pre + "NZDCAD", "D", f_sig(), ignore_invalid_symbol = true)
+[nj1, nj2, nj3] = request.security(pre + "NZDJPY", "D", f_sig(), ignore_invalid_symbol = true)
+[nu1, nu2, nu3] = request.security(pre + "NZDUSD", "D", f_sig(), ignore_invalid_symbol = true)
+[uc1, uc2, uc3] = request.security(pre + "USDCAD", "D", f_sig(), ignore_invalid_symbol = true)
+[uj1, uj2, uj3] = request.security(pre + "USDJPY", "D", f_sig(), ignore_invalid_symbol = true)
+[mTop, mBot, wTop, wBot, dTop, dBot, pmH, pmL, pwH, pwL, pdH, pdL] = request.security(syminfo.tickerid, "D", f_levels())
 
-[pmh, pml] = request.security(SYM, "M", [lastHi, lastLo], lookahead=barmerge.lookahead_off)
-[pwh, pwl] = request.security(SYM, "W", [lastHi, lastLo], lookahead=barmerge.lookahead_off)
-[pdh, pdl, adr, dayRange, dayClosed] = request.security(SYM, "D", [lastHi, lastLo, lastAdr, high - low, timenow >= time_close], lookahead=barmerge.lookahead_off)
-[dC, dP, dS] = request.security(SYM, "D", [lastClose, prevClose, lastMa], lookahead=barmerge.lookahead_off)
-[fC, fP, fS] = request.security(SYM, "240", [lastClose, prevClose, lastMa], lookahead=barmerge.lookahead_off)
-[hC, hP, hS] = request.security(SYM, "60", [lastClose, prevClose, lastMa], lookahead=barmerge.lookahead_off)
+// BILANG: code = (dami ng +) x 10 + (dami ng -)
+f_up(s) => s == 1 ? 1 : 0
+f_dn(s) => s == -1 ? 1 : 0
+f_code(a, b, c, d, e, f) => 10 * (f_up(a) + f_up(b) + f_up(c) + f_up(d) + f_up(e) + f_up(f)) + f_dn(a) + f_dn(b) + f_dn(c) + f_dn(d) + f_dn(e) + f_dn(f)
 
-// ===== 4. LINES AND LABELS (DE-COLLIDED) =====
-color noBg = color.new(color.black, 100)
-int xL = math.max(0, bar_index - lineBack)
-int xR = bar_index + labelOffset
-float step = rnStep * PIP
-float base = math.floor(close / step + 0.000001) * step
-float mDist = mergePips * PIP
+aud1 = f_code(ac1, aj1, an1, au1, -ea1, -ga1)
+aud2 = f_code(ac2, aj2, an2, au2, -ea2, -ga2)
+aud3 = f_code(ac3, aj3, an3, au3, -ea3, -ga3)
+cad1 = f_code(cj1, -ac1, -ec1, -gc1, -nc1, -uc1)
+cad2 = f_code(cj2, -ac2, -ec2, -gc2, -nc2, -uc2)
+cad3 = f_code(cj3, -ac3, -ec3, -gc3, -nc3, -uc3)
+eur1 = f_code(ea1, ec1, eg1, ej1, en1, eu1)
+eur2 = f_code(ea2, ec2, eg2, ej2, en2, eu2)
+eur3 = f_code(ea3, ec3, eg3, ej3, en3, eu3)
+gbp1 = f_code(ga1, gc1, gj1, gn1, gu1, -eg1)
+gbp2 = f_code(ga2, gc2, gj2, gn2, gu2, -eg2)
+gbp3 = f_code(ga3, gc3, gj3, gn3, gu3, -eg3)
+jpy1 = f_code(-aj1, -cj1, -ej1, -gj1, -nj1, -uj1)
+jpy2 = f_code(-aj2, -cj2, -ej2, -gj2, -nj2, -uj2)
+jpy3 = f_code(-aj3, -cj3, -ej3, -gj3, -nj3, -uj3)
+nzd1 = f_code(nc1, nj1, nu1, -an1, -en1, -gn1)
+nzd2 = f_code(nc2, nj2, nu2, -an2, -en2, -gn2)
+nzd3 = f_code(nc3, nj3, nu3, -an3, -en3, -gn3)
+usd1 = f_code(uc1, uj1, -au1, -eu1, -gu1, -nu1)
+usd2 = f_code(uc2, uj2, -au2, -eu2, -gu2, -nu2)
+usd3 = f_code(uc3, uj3, -au3, -eu3, -gu3, -nu3)
 
-float yMH = showM ? pmh : na
-float yML = showM ? pml : na
-float yWH = showW ? pwh : na
-float yWL = showW ? pwl : na
-float yDH = showD ? pdh : na
-float yDL = showD ? pdl : na
-float yR1 = showRN ? base - step : na
-float yR2 = showRN ? base : na
-float yR3 = showRN ? base + step : na
-float yR4 = showRN ? base + 2 * step : na
+// FINAL SCORE: 99 = invalid
+f_p(x) => int(x / 10)
+f_m(x) => x % 10
+f_pos(x) => f_p(x) >= f_m(x) ? f_p(x) : 0
+f_neg(x) => f_m(x) >= f_p(x) ? f_m(x) : 0
+f_mp(a, b, c) => math.max(f_pos(a), f_pos(b), f_pos(c))
+f_mn(a, b, c) => math.max(f_neg(a), f_neg(b), f_neg(c))
+f_tie(a, b, c, k) => (f_pos(a) == k ? 1 : 0) + (f_pos(b) == k ? 1 : 0) + (f_pos(c) == k ? 1 : 0) - (f_neg(a) == k ? 1 : 0) - (f_neg(b) == k ? 1 : 0) - (f_neg(c) == k ? 1 : 0)
+f_pick(a, b, c, mp, mn) => mp >= 4 and mn >= 4 ? 99 : mp > mn ? mp : mn > mp ? -mn : f_tie(a, b, c, mp) > 0 ? mp : f_tie(a, b, c, mp) < 0 ? -mn : 0
+f_final(a, b, c) => f_pick(a, b, c, f_mp(a, b, c), f_mn(a, b, c))
+f_tf(a, b, c, v) => v == 99 or v == 0 ? 3 : v > 0 ? (f_pos(a) == v ? 0 : f_pos(b) == v ? 1 : 2) : (f_neg(a) == -v ? 0 : f_neg(b) == -v ? 1 : 2)
 
-// Auto-merge HTF labels within mergePips so PDH/PWH/PMH never overlap
-bool hasMH = showM and not na(yMH)
-bool hasWH = showW and not na(yWH)
-bool hasDH = showD and not na(yDH)
-bool mwCloseH = hasMH and hasWH and math.abs(yMH - yWH) <= mDist
-bool mdCloseH = hasMH and hasDH and math.abs(yMH - yDH) <= mDist
-bool wdCloseH = hasWH and hasDH and math.abs(yWH - yDH) <= mDist
-bool hideWH = mwCloseH
-bool hideDH = mdCloseH or wdCloseH
-string mhTag = "PMH" + (mwCloseH ? "/PWH" : "") + (mdCloseH ? "/PDH" : "")
-string whTag = "PWH" + (not mwCloseH and wdCloseH ? "/PDH" : "")
-string dhTag = "PDH"
+vAUD = f_final(aud1, aud2, aud3)
+vCAD = f_final(cad1, cad2, cad3)
+vEUR = f_final(eur1, eur2, eur3)
+vGBP = f_final(gbp1, gbp2, gbp3)
+vJPY = f_final(jpy1, jpy2, jpy3)
+vNZD = f_final(nzd1, nzd2, nzd3)
+vUSD = f_final(usd1, usd2, usd3)
+tAUD = f_tf(aud1, aud2, aud3, vAUD)
+tCAD = f_tf(cad1, cad2, cad3, vCAD)
+tEUR = f_tf(eur1, eur2, eur3, vEUR)
+tGBP = f_tf(gbp1, gbp2, gbp3, vGBP)
+tJPY = f_tf(jpy1, jpy2, jpy3, vJPY)
+tNZD = f_tf(nzd1, nzd2, nzd3, vNZD)
+tUSD = f_tf(usd1, usd2, usd3, vUSD)
 
-bool hasML = showM and not na(yML)
-bool hasWL = showW and not na(yWL)
-bool hasDL = showD and not na(yDL)
-bool mwCloseL = hasML and hasWL and math.abs(yML - yWL) <= mDist
-bool mdCloseL = hasML and hasDL and math.abs(yML - yDL) <= mDist
-bool wdCloseL = hasWL and hasDL and math.abs(yWL - yDL) <= mDist
-bool hideWL = mwCloseL
-bool hideDL = mdCloseL or wdCloseL
-string mlTag = "PML" + (mwCloseL ? "/PWL" : "") + (mdCloseL ? "/PDL" : "")
-string wlTag = "PWL" + (not mwCloseL and wdCloseL ? "/PDL" : "")
-string dlTag = "PDL"
+// SCORE TABLE
+f_cell(x) => f_p(x) > 0 and f_m(x) > 0 ? "+" + str.tostring(f_p(x)) + "/-" + str.tostring(f_m(x)) : f_p(x) > 0 ? "+" + str.tostring(f_p(x)) : f_m(x) > 0 ? "-" + str.tostring(f_m(x)) : "0"
+f_pad(s) => s + str.substring("      ", 0, math.max(6 - str.length(s), 0))
+f_text(n, a, b, c) => n + " " + f_pad(f_cell(a)) + f_pad(f_cell(b)) + f_pad(f_cell(c))
+f_fin(v) => v == 99 ? "i" : v > 0 ? "+" + str.tostring(v) : str.tostring(v)
+f_bg(v) => v == 99 ? color.orange : v >= 4 ? color.green : v <= -4 ? color.red : color.gray
+f_row(tbl, r, txt) => table.cell(tbl, 0, r, txt, text_color = color.white, bgcolor = color.new(color.black, 10), text_size = txtSize, text_font_family = font.family_monospace, text_halign = text.align_left)
+f_box2(tbl, r, fin, bg) => table.cell(tbl, 1, r, fin, text_color = color.white, bgcolor = bg, text_size = txtSize)
 
-// Previous month
-var line mhLine = line.new(0, close, 1, close, color=colM)
-var label mhText = label.new(0, close, "", style=label.style_label_left, color=noBg, textcolor=colM, size=size.small)
-line.set_xy1(mhLine, xL, yMH)
-line.set_xy2(mhLine, xR, yMH)
-label.set_xy(mhText, xR, hasMH ? yMH : na)
-label.set_text(mhText, hasMH ? mhTag + (compactLbl ? "" : " " + str.tostring(yMH, format.mintick)) : "")
+f_miss(x) => na(x) ? 1 : 0
+miss = f_miss(ac1) + f_miss(aj1) + f_miss(an1) + f_miss(au1) + f_miss(cj1) + f_miss(ea1) + f_miss(ec1) + f_miss(eg1) + f_miss(ej1) + f_miss(en1) + f_miss(eu1) + f_miss(ga1) + f_miss(gc1) + f_miss(gj1) + f_miss(gn1) + f_miss(gu1) + f_miss(nc1) + f_miss(nj1) + f_miss(nu1) + f_miss(uc1) + f_miss(uj1)
 
-var line mlLine = line.new(0, close, 1, close, color=colM)
-var label mlText = label.new(0, close, "", style=label.style_label_left, color=noBg, textcolor=colM, size=size.small)
-line.set_xy1(mlLine, xL, yML)
-line.set_xy2(mlLine, xR, yML)
-label.set_xy(mlText, xR, hasML ? yML : na)
-label.set_text(mlText, hasML ? mlTag + (compactLbl ? "" : " " + str.tostring(yML, format.mintick)) : "")
+var table tS = table.new(position.top_right, 2, 9, border_width = 1)
+f_row(tS, 0, "CUR D1    H4    H1    ")
+f_box2(tS, 0, "FINAL", color.black)
+f_row(tS, 1, f_text("AUD", aud1, aud2, aud3))
+f_box2(tS, 1, f_fin(vAUD), f_bg(vAUD))
+f_row(tS, 2, f_text("CAD", cad1, cad2, cad3))
+f_box2(tS, 2, f_fin(vCAD), f_bg(vCAD))
+f_row(tS, 3, f_text("EUR", eur1, eur2, eur3))
+f_box2(tS, 3, f_fin(vEUR), f_bg(vEUR))
+f_row(tS, 4, f_text("GBP", gbp1, gbp2, gbp3))
+f_box2(tS, 4, f_fin(vGBP), f_bg(vGBP))
+f_row(tS, 5, f_text("JPY", jpy1, jpy2, jpy3))
+f_box2(tS, 5, f_fin(vJPY), f_bg(vJPY))
+f_row(tS, 6, f_text("NZD", nzd1, nzd2, nzd3))
+f_box2(tS, 6, f_fin(vNZD), f_bg(vNZD))
+f_row(tS, 7, f_text("USD", usd1, usd2, usd3))
+f_box2(tS, 7, f_fin(vUSD), f_bg(vUSD))
+f_row(tS, 8, miss == 0 ? "Data: 21/21 pairs" : "KULANG DATA: " + str.tostring(miss))
+table.clear(tS, showScore ? 1 : 0, showScore ? 8 : 0, 1, 8)
 
-// Previous week
-var line whLine = line.new(0, close, 1, close, color=colW)
-var label whText = label.new(0, close, "", style=label.style_label_left, color=noBg, textcolor=colW, size=size.small)
-line.set_xy1(whLine, xL, yWH)
-line.set_xy2(whLine, xR, yWH)
-label.set_xy(whText, xR, hasWH and not hideWH ? yWH : na)
-label.set_text(whText, hasWH and not hideWH ? whTag + (compactLbl ? "" : " " + str.tostring(yWH, format.mintick)) : "")
+// VALID PAIRS
+f_tfName(i) => i == 0 ? "D1" : i == 1 ? "H4" : i == 2 ? "H1" : "-"
+f_ok(a, b) => a != 99 and b != 99 and math.abs(a - b) >= minGap and (math.abs(a) >= 4 or math.abs(b) >= 4)
+f_ptf(a, b, x, y) => math.abs(a) > math.abs(b) ? x : math.abs(b) > math.abs(a) ? y : math.min(x, y)
+f_pair(n, a, b, x, y, d) => f_ok(a, b) and (a - b) * d > 0 ? "\n" + n + " " + str.tostring(math.abs(a - b)) + " " + f_tfName(f_ptf(a, b, x, y)) : ""
+f_list(d) => f_pair("AUDCAD", vAUD, vCAD, tAUD, tCAD, d) + f_pair("AUDJPY", vAUD, vJPY, tAUD, tJPY, d) + f_pair("AUDNZD", vAUD, vNZD, tAUD, tNZD, d) + f_pair("AUDUSD", vAUD, vUSD, tAUD, tUSD, d) + f_pair("CADJPY", vCAD, vJPY, tCAD, tJPY, d) + f_pair("EURAUD", vEUR, vAUD, tEUR, tAUD, d) + f_pair("EURCAD", vEUR, vCAD, tEUR, tCAD, d) + f_pair("EURGBP", vEUR, vGBP, tEUR, tGBP, d) + f_pair("EURJPY", vEUR, vJPY, tEUR, tJPY, d) + f_pair("EURNZD", vEUR, vNZD, tEUR, tNZD, d) + f_pair("EURUSD", vEUR, vUSD, tEUR, tUSD, d) + f_pair("GBPAUD", vGBP, vAUD, tGBP, tAUD, d) + f_pair("GBPCAD", vGBP, vCAD, tGBP, tCAD, d) + f_pair("GBPJPY", vGBP, vJPY, tGBP, tJPY, d) + f_pair("GBPNZD", vGBP, vNZD, tGBP, tNZD, d) + f_pair("GBPUSD", vGBP, vUSD, tGBP, tUSD, d) + f_pair("NZDCAD", vNZD, vCAD, tNZD, tCAD, d) + f_pair("NZDJPY", vNZD, vJPY, tNZD, tJPY, d) + f_pair("NZDUSD", vNZD, vUSD, tNZD, tUSD, d) + f_pair("USDCAD", vUSD, vCAD, tUSD, tCAD, d) + f_pair("USDJPY", vUSD, vJPY, tUSD, tJPY, d)
 
-var line wlLine = line.new(0, close, 1, close, color=colW)
-var label wlText = label.new(0, close, "", style=label.style_label_left, color=noBg, textcolor=colW, size=size.small)
-line.set_xy1(wlLine, xL, yWL)
-line.set_xy2(wlLine, xR, yWL)
-label.set_xy(wlText, xR, hasWL and not hideWL ? yWL : na)
-label.set_text(wlText, hasWL and not hideWL ? wlTag + (compactLbl ? "" : " " + str.tostring(yWL, format.mintick)) : "")
+var table tP = table.new(position.bottom_right, 2, 1, border_width = 1)
+table.cell(tP, 0, 0, showPairs and barstate.islast ? "BUY (gap TF)" + f_list(1) : "", text_color = color.white, bgcolor = showPairs ? color.new(color.green, 10) : color.new(color.black, 100), text_size = txtSize, text_font_family = font.family_monospace)
+table.cell(tP, 1, 0, showPairs and barstate.islast ? "SELL (gap TF)" + f_list(-1) : "", text_color = color.white, bgcolor = showPairs ? color.new(color.red, 10) : color.new(color.black, 100), text_size = txtSize, text_font_family = font.family_monospace)
 
-// Previous day
-var line dhLine = line.new(0, close, 1, close, color=colD, style=line.style_dotted)
-var label dhText = label.new(0, close, "", style=label.style_label_left, color=noBg, textcolor=colD, size=size.small)
-line.set_xy1(dhLine, xL, yDH)
-line.set_xy2(dhLine, xR, yDH)
-label.set_xy(dhText, xR, hasDH and not hideDH ? yDH : na)
-label.set_text(dhText, hasDH and not hideDH ? dhTag + (compactLbl ? "" : " " + str.tostring(yDH, format.mintick)) : "")
+// MGA BOX
+x1 = math.max(bar_index - boxLen, 0)
+x2 = bar_index + 10
+var box bM = box.new(0, na, 1, na, border_color = color.green, bgcolor = color.new(color.green, 90), text = "Monthly (D1)", text_color = color.green, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+var box bW = box.new(0, na, 1, na, border_color = color.blue, bgcolor = color.new(color.blue, 90), text = "Weekly (H4)", text_color = color.blue, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+var box bD = box.new(0, na, 1, na, border_color = color.orange, bgcolor = color.new(color.orange, 90), text = "Daily (H1)", text_color = color.orange, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+box.set_lefttop(bM, x1, showM ? mTop : na)
+box.set_rightbottom(bM, x2, showM ? mBot : na)
+box.set_lefttop(bW, x1, showW ? wTop : na)
+box.set_rightbottom(bW, x2, showW ? wBot : na)
+box.set_lefttop(bD, x1, showD ? dTop : na)
+box.set_rightbottom(bD, x2, showD ? dBot : na)
 
-var line dlLine = line.new(0, close, 1, close, color=colD, style=line.style_dotted)
-var label dlText = label.new(0, close, "", style=label.style_label_left, color=noBg, textcolor=colD, size=size.small)
-line.set_xy1(dlLine, xL, yDL)
-line.set_xy2(dlLine, xR, yDL)
-label.set_xy(dlText, xR, hasDL and not hideDL ? yDL : na)
-label.set_text(dlText, hasDL and not hideDL ? dlTag + (compactLbl ? "" : " " + str.tostring(yDL, format.mintick)) : "")
-
-// Round numbers (labels anchored LEFT so they never collide with HTF labels on the right)
-var line r1Line = line.new(0, close, 1, close, color=colRN, style=line.style_dashed)
-var label r1Text = label.new(0, close, "", style=label.style_label_right, color=noBg, textcolor=colRN, size=size.small)
-line.set_xy1(r1Line, xL, yR1)
-line.set_xy2(r1Line, xR, yR1)
-label.set_xy(r1Text, xL, showRnLbl ? yR1 : na)
-label.set_text(r1Text, showRN and showRnLbl ? str.tostring(yR1, format.mintick) : "")
-
-var line r2Line = line.new(0, close, 1, close, color=colRN, style=line.style_dashed)
-var label r2Text = label.new(0, close, "", style=label.style_label_right, color=noBg, textcolor=colRN, size=size.small)
-line.set_xy1(r2Line, xL, yR2)
-line.set_xy2(r2Line, xR, yR2)
-label.set_xy(r2Text, xL, showRnLbl ? yR2 : na)
-label.set_text(r2Text, showRN and showRnLbl ? str.tostring(yR2, format.mintick) : "")
-
-var line r3Line = line.new(0, close, 1, close, color=colRN, style=line.style_dashed)
-var label r3Text = label.new(0, close, "", style=label.style_label_right, color=noBg, textcolor=colRN, size=size.small)
-line.set_xy1(r3Line, xL, yR3)
-line.set_xy2(r3Line, xR, yR3)
-label.set_xy(r3Text, xL, showRnLbl ? yR3 : na)
-label.set_text(r3Text, showRN and showRnLbl ? str.tostring(yR3, format.mintick) : "")
-
-var line r4Line = line.new(0, close, 1, close, color=colRN, style=line.style_dashed)
-var label r4Text = label.new(0, close, "", style=label.style_label_right, color=noBg, textcolor=colRN, size=size.small)
-line.set_xy1(r4Line, xL, yR4)
-line.set_xy2(r4Line, xR, yR4)
-label.set_xy(r4Text, xL, showRnLbl ? yR4 : na)
-label.set_text(r4Text, showRN and showRnLbl ? str.tostring(yR4, format.mintick) : "")
-
-// ===== 5. DASHBOARD =====
-color cBg = color.new(#1e293b, 5)
-color cBorder = color.new(#334155, 0)
-color cText = color.new(#f8fafc, 0)
-color cMuted = color.new(#94a3b8, 0)
-color cAccent = color.new(#38bdf8, 0)
-color cWin = color.new(#22c55e, 0)
-color cLoss = color.new(#ef4444, 0)
-color cWarn = color.new(#f59e0b, 0)
-string TS = textSizeIn == "Tiny" ? size.tiny : textSizeIn == "Normal" ? size.normal : size.small
-string tblPos = dashPosIn == "Top Right" ? position.top_right : dashPosIn == "Bottom Right" ? position.bottom_right : dashPosIn == "Bottom Left" ? position.bottom_left : position.middle_right
-
-float adrPips = adr / PIP
-float usedPips = dayRange / PIP
-float leftPips = math.max(0.0, adrPips - usedPips)
-bool noLeft = dayClosed or na(adr)
-color leftCol = noLeft ? cMuted : leftPips < minSpace ? cLoss : leftPips * adrUsePct / 100.0 < minSpace ? cWarn : cWin
-color leftBg = noLeft ? cBg : color.new(leftCol, 82)
-
-string dBoth = dC > dP and dC > dS ? "BULL" : dC < dP and dC < dS ? "BEAR" : na(dS) ? "n/a" : "FLAT"
-string dPrev = na(dP) ? "n/a" : dC > dP ? "BULL" : dC < dP ? "BEAR" : "FLAT"
-string dSma = na(dS) ? "n/a" : dC > dS ? "BULL" : dC < dS ? "BEAR" : "FLAT"
-string dState = biasModeIn == "Prior Close" ? dPrev : biasModeIn == "SMA 20" ? dSma : dBoth
-
-string fBoth = fC > fP and fC > fS ? "BULL" : fC < fP and fC < fS ? "BEAR" : na(fS) ? "n/a" : "FLAT"
-string fPrev = na(fP) ? "n/a" : fC > fP ? "BULL" : fC < fP ? "BEAR" : "FLAT"
-string fSma = na(fS) ? "n/a" : fC > fS ? "BULL" : fC < fS ? "BEAR" : "FLAT"
-string fState = biasModeIn == "Prior Close" ? fPrev : biasModeIn == "SMA 20" ? fSma : fBoth
-
-string hBoth = hC > hP and hC > hS ? "BULL" : hC < hP and hC < hS ? "BEAR" : na(hS) ? "n/a" : "FLAT"
-string hPrev = na(hP) ? "n/a" : hC > hP ? "BULL" : hC < hP ? "BEAR" : "FLAT"
-string hSma = na(hS) ? "n/a" : hC > hS ? "BULL" : hC < hS ? "BEAR" : "FLAT"
-string hState = biasModeIn == "Prior Close" ? hPrev : biasModeIn == "SMA 20" ? hSma : hBoth
-
-color dCol = dState == "BULL" ? cWin : dState == "BEAR" ? cLoss : cMuted
-color fCol = fState == "BULL" ? cWin : fState == "BEAR" ? cLoss : cMuted
-color hCol = hState == "BULL" ? cWin : hState == "BEAR" ? cLoss : cMuted
-string dArrow = (dC > dP ? "▲" : dC < dP ? "▼" : "=") + " · " + (dC > dS ? "▲" : dC < dS ? "▼" : "=")
-string fArrow = (fC > fP ? "▲" : fC < fP ? "▼" : "=") + " · " + (fC > fS ? "▲" : fC < fS ? "▼" : "=")
-string hArrow = (hC > hP ? "▲" : hC < hP ? "▼" : "=") + " · " + (hC > hS ? "▲" : hC < hS ? "▼" : "=")
-
-var table dash = table.new(tblPos, 3, 8, frame_color=cBorder, frame_width=1, border_color=cBorder, border_width=1)
-
-table.cell(dash, 0, 0, syminfo.type == "forex" ? syminfo.ticker : "⚠ Not FX", text_color=cAccent, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 0, "Pips", text_color=cMuted, bgcolor=cBg, text_size=TS)
-table.cell(dash, 2, 0, "of ADR", text_color=cMuted, bgcolor=cBg, text_size=TS)
-
-table.cell(dash, 0, 1, "ADR " + str.tostring(adrLen) + "D", text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 1, na(adr) ? "n/a" : str.tostring(adrPips, "#"), text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 2, 1, "", bgcolor=cBg, text_size=TS)
-
-table.cell(dash, 0, 2, "Today", text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 2, dayClosed ? "closed" : str.tostring(usedPips, "#"), text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 2, 2, noLeft ? "" : str.tostring(usedPips / adrPips * 100, "#") + "%", text_color=cMuted, bgcolor=cBg, text_size=TS)
-
-table.cell(dash, 0, 3, "Remaining", text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 3, noLeft ? "—" : str.tostring(leftPips, "#"), text_color=leftCol, bgcolor=leftBg, text_size=TS)
-table.cell(dash, 2, 3, noLeft ? "" : str.tostring(leftPips / adrPips * 100, "#") + "%", text_color=leftCol, bgcolor=leftBg, text_size=TS)
-
-table.cell(dash, 0, 4, "Closed", text_color=cMuted, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 4, "Bias", text_color=cMuted, bgcolor=cBg, text_size=TS)
-table.cell(dash, 2, 4, "Prev · SMA" + str.tostring(smaLen), text_color=cMuted, bgcolor=cBg, text_size=TS)
-
-table.cell(dash, 0, 5, "D1", text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 5, dState, text_color=dCol, bgcolor=color.new(dCol, 82), text_size=TS)
-table.cell(dash, 2, 5, dArrow, text_color=cMuted, bgcolor=cBg, text_size=TS)
-
-table.cell(dash, 0, 6, "H4", text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 6, fState, text_color=fCol, bgcolor=color.new(fCol, 82), text_size=TS)
-table.cell(dash, 2, 6, fArrow, text_color=cMuted, bgcolor=cBg, text_size=TS)
-
-table.cell(dash, 0, 7, "H1", text_color=cText, bgcolor=cBg, text_size=TS)
-table.cell(dash, 1, 7, hState, text_color=hCol, bgcolor=color.new(hCol, 82), text_size=TS)
-table.cell(dash, 2, 7, hArrow, text_color=cMuted, bgcolor=cBg, text_size=TS)
+// WAG LINES (hula)
+plot(showWag ? pmH : na, "Prev Month High", color = color.blue, style = plot.style_circles, show_last = 80)
+plot(showWag ? pmL : na, "Prev Month Low", color = color.blue, style = plot.style_circles, show_last = 80)
+plot(showWag ? pwH : na, "Prev Week High", color = color.aqua, style = plot.style_circles, show_last = 80)
+plot(showWag ? pwL : na, "Prev Week Low", color = color.aqua, style = plot.style_circles, show_last = 80)
+plot(showWag ? pdH : na, "Prev Day High", color = color.gray, style = plot.style_circles, show_last = 80)
+plot(showWag ? pdL : na, "Prev Day Low", color = color.gray, style = plot.style_circles, show_last = 80)
