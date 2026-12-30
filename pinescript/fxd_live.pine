@@ -1,5 +1,5 @@
 //@version=6
-indicator("FXD Live v1 | Currency strength",shorttitle="FXD Live",overlay=true,dynamic_requests=true,calc_bars_count=120,max_boxes_count=3)
+indicator("FXD Live v1.1 | Currency strength",shorttitle="FXD Live",overlay=true,dynamic_requests=true,calc_bars_count=120,max_boxes_count=3)
 mode=input.string("Confirmed H1","Scoring",options=["Confirmed H1","Live Preview"],tooltip="Confirmed uses the previous H1 after the new hour opens. Live can change and does not send alerts.")
 minGap=input.int(5,"Minimum gap",minval=5,maxval=12)
 view=input.string("Both","Dashboard",options=["Both","Scores","Pairs"])
@@ -11,14 +11,14 @@ showD=input.bool(true,"Daily box / H1")
 span=input.int(60,"Box width in chart bars",minval=5,maxval=300)
 live=mode=="Live Preview"
 sz=sizeIn=="Tiny"?size.tiny:sizeIn=="Small"?size.small:size.normal
-broker=syminfo.prefix
+broker=input.string("OANDA","Data feed",options=["OANDA","FX","FX_IDC","PEPPERSTONE"],tooltip="Used for all 21 pairs and the boxes, whatever feed the chart symbol uses.")
 chartOK=chart.is_standard and syminfo.type=="forex" and (timeframe.period=="60" or timeframe.period=="240" or timeframe.period=="1D")
-prev=not live and barstate.isrealtime
 // Build every range from the requested broker's H1 bars. Skip first partial period.
 f_range(k)=>turn=not na(k[1]) and k!=k[1],var float h=na,var float l=na,h:=turn or na(h)?high:math.max(h,high),l:=turn or na(l)?low:math.min(l,low),full=not na(ta.valuewhen(turn,time,3)),hi=math.max(ta.valuewhen(turn,h[1],1),ta.valuewhen(turn,h[1],2)),lo=math.min(ta.valuewhen(turn,l[1],1),ta.valuewhen(turn,l[1],2)),[full?hi:na,full?lo:na]
 f_levels()=>dayKey=time_tradingday,monthKey=year(dayKey,"UTC")*12+month(dayKey,"UTC"),weekKey=int(math.floor((dayKey+259200000)/604800000.0)),[mh,ml]=f_range(monthKey),[wh,wl]=f_range(weekKey),[dh,dl]=f_range(dayKey),[mh,ml,wh,wl,dh,dl]
 f_chart()=>[a,b,c,d,e,f]=f_levels(),[time_close,time_close[1],a,b,c,d,e,f,a[1],b[1],c[1],d[1],e[1],f[1]]
-[ct,pt,mh0,ml0,wh0,wl0,dh0,dl0,mh1,ml1,wh1,wl1,dh1,dl1]=request.security(syminfo.tickerid,"60",f_chart(),lookahead=barmerge.lookahead_off,calc_bars_count=3000)
+[ct,pt,mh0,ml0,wh0,wl0,dh0,dl0,mh1,ml1,wh1,wl1,dh1,dl1]=request.security(broker+":"+syminfo.ticker,"60",f_chart(),lookahead=barmerge.lookahead_off,calc_bars_count=3000)
+prev=not live and ct>timenow
 stamp=prev?pt:ct
 f_vote(h,l)=>na(close) or na(h) or na(l)?int(na):close>h?2:close<l?0:1
 f_pack()=>[a,b,c,d,e,f]=f_levels(),v=f_vote(a,b)*100+f_vote(c,d)*10+f_vote(e,f),[v,v[1],time_close,time_close[1]]
@@ -167,4 +167,4 @@ f_draw("Day / H1",#F6A540,showD,prev?dh1:dh0,prev?dl1:dl0)
 // One alert for all changes. The first synchronized real-time snapshot seeds the baseline.
 f_send(s)=>alert(s,alert.freq_all),true
 sent=fresh and changes!="" and f_send("FXD | "+broker+" | H1 close "+ph+changes)
-// END FXD LIVE V1
+// END FXD LIVE V1.1

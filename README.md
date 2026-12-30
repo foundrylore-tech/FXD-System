@@ -25,7 +25,8 @@ Tap a saved pair to load its direction into Risk Guard. This resets pair-specifi
 
 ## Other components
 
-- `pinescript/wagfx_htf_mobile.pine` is the separate WagScore Test v2 indicator (Pine v6). There is no web data bridge.
+- `pinescript/fxd_live.pine` is the current TradingView indicator, FXD Live v1.1 (Pine v6). Its **Data feed** setting (default OANDA) applies to all pairs. **Confirmed H1** shows the last closed H1 candle. There is no web data bridge.
+- `pinescript/wagfx_htf_mobile.pine` is the older WagScore Test v2. Its tie rule differs from FXD, so do not use it for bias.
 - `excel/` contains the separate workbook and Python generator.
 - `js/fxd.js` and `js/fxd-ui.js` implement the new engine and interface. Bump the service worker cache name when deploying shell changes.
 
