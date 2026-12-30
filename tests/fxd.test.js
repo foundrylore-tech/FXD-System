@@ -171,6 +171,18 @@ test('Snapshot editor • drafts, save, changes and FXD handoff', () => {
   assert.equal(el('results').hidden,false);
   assert.equal(FXD.load().current.text,sample(cards[1]));
   assert.equal(FXD.load().gap,8);
+  // Re-saving or correcting the same H1 close keeps the earlier comparison.
+  click('edit');
+  click('save');
+  assert.equal(FXD.load().previous.at,cards[0].at);
+  click('new');
+  el('at').value=cards[1].at;
+  el('format').value='card';
+  el('format').onchange();
+  el('text').value=sample(cards[1]);
+  click('save');
+  assert.equal(FXD.load().previous.at,cards[0].at);
+  assert.match(el('review').textContent,/2024-09-20 14:00 PH/);
 });
 
 test('Full suite backup and restore • round trip, old backup and invalid FXD payload', async () => {

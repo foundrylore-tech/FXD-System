@@ -1,5 +1,5 @@
 /* Network-first: online shows the latest deploy, offline uses the saved copy. */
-const CACHE = 'fxd-system-v3';
+const CACHE = 'fxd-system-v4';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
   'js/fxd.js', 'js/fxd-ui.js', 'js/risk.js', 'js/journal.js',

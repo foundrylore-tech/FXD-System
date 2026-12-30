@@ -203,7 +203,9 @@
         evaluate(current, gap);
       } catch (e) { $('validation').textContent = e.message; return; }
       if (state.current && current.at < state.current.at && !confirm('This close is older than the saved snapshot. Replace it?')) return;
-      if (!commit({...state, gap, current, previous:state.current})) return;
+      // Saving the same H1 close again corrects it, so keep the earlier snapshot for comparison.
+      const previous = state.current?.at === current.at ? state.previous : state.current;
+      if (!commit({...state, gap, current, previous})) return;
       editing = false;
       render();
       $('label').scrollIntoView({block:'center'});
