@@ -1,0 +1,80 @@
+//@version=6
+indicator("FXD Lines v1 | Prior ranges", shorttitle="FXD Lines", overlay=true, max_lines_count=6, max_labels_count=6)
+// Separate research overlay. All price expressions use completed feed candles.
+feed = input.string("OANDA", "Data feed", options=["OANDA","FX","FX_IDC","PEPPERSTONE","Chart"], tooltip="Match FXD Live. Chart follows the chart's own broker.")
+mode = input.string("Current", "View", options=["Current","Sep 2024","Jan 2025","Custom"], tooltip="Historical views show a table only. Use EURUSD for screenshot comparisons.")
+whenPH = input.time(timestamp("20 Jan 2025 03:00 +0000"), "Custom instant", tooltip="Use a time inside the session. The picker follows the chart time zone. The table shows Manila time.")
+dayOn = input.bool(true, "Day", inline="D", group="Ranges")
+dayInk = input.color(#5086CF, "", inline="D", group="Ranges")
+weekOn = input.bool(true, "Week", inline="W", group="Ranges")
+weekInk = input.color(#376EDD, "", inline="W", group="Ranges")
+monthOn = input.bool(true, "Month", inline="M", group="Ranges")
+monthInk = input.color(#8050CD, "", inline="M", group="Ranges")
+tags = input.string("Name + price", "Line labels", options=["Name + price","Name","Price","Off"], group="Display")
+reach = input.int(80, "Width in bars", minval=10, maxval=500, group="Display")
+panel = input.bool(false, "Show current table", group="Display")
+corner = input.string("Bottom right", "Table", options=["Bottom right","Top left","Top right","Bottom left"], group="Display")
+textSize = input.string("Small", "Text", options=["Tiny","Small","Normal"], group="Display")
+sz = textSize=="Tiny" ? size.tiny : textSize=="Small" ? size.small : size.normal
+pos = corner=="Top left" ? position.top_left : corner=="Top right" ? position.top_right : corner=="Bottom left" ? position.bottom_left : position.bottom_right
+audit = mode!="Current"
+sep = mode=="Sep 2024"
+jan = mode=="Jan 2025"
+target = sep ? timestamp("20 Sep 2024 06:00 +0000") : jan ? timestamp("20 Jan 2025 03:00 +0000") : whenPH
+src = feed=="Chart" ? ticker.standard(syminfo.tickerid) : feed+":"+syminfo.ticker
+valid = chart.is_standard and syminfo.type=="forex" and (timeframe.isintraday or timeframe.period=="1D")
+missingPrice = float(na)
+// Capture inside the requested timeframe. The prior day is the prior broker bar, even on Mondays.
+// time and time_close identify the session. No running high or low participates.
+f_range() => hit=time<=target and target<time_close, h=ta.valuewhen(hit,high[1],0), l=ta.valuewhen(hit,low[1],0), [audit?h:high[1],audit?l:low[1],time,time_close]
+f_get(simple string tf) => request.security(src,tf,f_range(),gaps=barmerge.gaps_off,lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true,calc_bars_count=3500)
+[dh,dl,ds,de] = f_get("1D")
+[wh,wl,ws,we] = f_get("1W")
+[mh,ml,ms,me] = f_get("1M")
+f_ok(h,l,s,e) => not na(h) and not na(l) and h>=l and (audit or (s<=time and time<e))
+dOK = f_ok(dh,dl,ds,de)
+wOK = f_ok(wh,wl,ws,we)
+mOK = f_ok(mh,ml,ms,me)
+hasData = valid and (audit ? target<=timenow and target<time_close and dOK : dOK)
+showD = hasData and dOK and dayOn
+showW = hasData and wOK and weekOn
+showM = hasData and mOK and monthOn
+// Data Window values stay point-in-time in Current mode. Audit results never backfill past bars.
+plot(not audit and showD ? dh : na,"PDH",display=display.data_window)
+plot(not audit and showD ? dl : na,"PDL",display=display.data_window)
+plot(not audit and showW ? wh : na,"PWH",display=display.data_window)
+plot(not audit and showW ? wl : na,"PWL",display=display.data_window)
+plot(not audit and showM ? mh : na,"PMH",display=display.data_window)
+plot(not audit and showM ? ml : na,"PML",display=display.data_window)
+price(v) => na(v) ? "-" : str.tostring(v,format.mintick)
+f_tag(n,v) => tags=="Name" ? n : tags=="Price" ? price(v) : n+" "+price(v)
+f_draw(n,v,enabled,ink,weight,stroke,shift) => var line ln=line.new(na,na,na,na,color=ink,width=weight,style=stroke), var label lb=label.new(na,na,"",style=label.style_label_left,color=ink,textcolor=color.white,size=sz), y=enabled ? v : missingPrice, line.set_xy1(ln,math.max(0,bar_index-reach),y), line.set_xy2(ln,bar_index+3,y), label.set_xy(lb,math.max(0,bar_index-shift),tags=="Off"?missingPrice:y), label.set_text(lb,f_tag(n,v)), true
+drawPML = barstate.islast and not audit and f_draw("PML",ml,showM,monthInk,3,line.style_solid,26)
+drawPMH = barstate.islast and not audit and f_draw("PMH",mh,showM,monthInk,3,line.style_solid,26)
+drawPWL = barstate.islast and not audit and f_draw("PWL",wl,showW,weekInk,2,line.style_solid,13)
+drawPWH = barstate.islast and not audit and f_draw("PWH",wh,showW,weekInk,2,line.style_solid,13)
+drawPDL = barstate.islast and not audit and f_draw("PDL",dl,showD,dayInk,1,line.style_dashed,0)
+drawPDH = barstate.islast and not audit and f_draw("PDH",dh,showD,dayInk,1,line.style_dashed,0)
+// Screenshot estimates are used only for the optional comparison column.
+compare = audit and (sep or jan) and syminfo.ticker=="EURUSD"
+pip = syminfo.currency=="JPY" ? 0.01 : 0.0001
+diff(v,ref) => compare and not na(ref) and not na(v) ? str.tostring(math.abs(v-ref)/pip,"0.0") : "-"
+var table board = table.new(pos,3,8)
+warn = not valid ? "Standard FX, 1D or lower" : not hasData ? "No session / check feed" : not (wOK and mOK) ? "Partial history" : ""
+visible = audit or panel or warn!=""
+navy = #12203A
+cell(c,r,txt,bg) => table.cell(board,c,r,visible?txt:"",bgcolor=visible?bg:color.new(navy,100),text_color=color.white,text_size=sz,text_halign=text.align_right), true
+row(r,n,v,ref,ink) => cell(0,r,n,color.new(ink,15)), cell(1,r,price(v),navy), cell(2,r,compare?diff(v,ref):"",navy)
+paintTitle = barstate.islast and cell(0,0,"FXD",#174F67)
+paintSymbol = barstate.islast and cell(1,0,src,#174F67)
+paintDelta = barstate.islast and cell(2,0,compare?"Diff p":"",#174F67)
+paintPDH = barstate.islast and row(1,"PDH",showD?dh:missingPrice,sep?1.11789:1.03300,dayInk)
+paintPDL = barstate.islast and row(2,"PDL",showD?dl:missingPrice,sep?1.10687:1.02650,dayInk)
+paintPWH = barstate.islast and row(3,"PWH",showW?wh:missingPrice,sep?1.11019:1.03544,weekInk)
+paintPWL = barstate.islast and row(4,"PWL",showW?wl:missingPrice,sep?1.10021:1.01772,weekInk)
+paintPMH = barstate.islast and row(5,"PMH",showM?mh:missingPrice,missingPrice,monthInk)
+paintPML = barstate.islast and row(6,"PML",showM?ml:missingPrice,missingPrice,monthInk)
+paintMode = barstate.islast and cell(0,7,audit?"Audit":"Bar",navy)
+paintTime = barstate.islast and cell(1,7,warn!=""?warn:str.format_time(audit?target:time,"yyyy-MM-dd HH:mm","Asia/Manila")+" PH",warn!=""?#924A14:navy)
+paintEnd = barstate.islast and cell(2,7,"",navy)
+// END FXD LINES V1
