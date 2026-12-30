@@ -1,9 +1,9 @@
 /* Network-first: online shows the latest deploy, offline uses the saved copy. */
-const CACHE = 'fxd-system-v1';
+const CACHE = 'fxd-system-v2';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
-  'js/matrix.js', 'js/risk.js', 'js/journal.js',
-  'icons/icon-192.png', 'icons/icon-512.png'
+  'js/fxd.js', 'js/fxd-ui.js', 'js/matrix.js', 'js/risk.js', 'js/journal.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', e => {

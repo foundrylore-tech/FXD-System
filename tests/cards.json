@@ -1,0 +1,108 @@
+[
+  {
+    "at": "2024-09-20T14:00",
+    "votes": {
+      "AUDCAD": [0, 1, 1],
+      "AUDJPY": [-1, 0, 1],
+      "AUDNZD": [0, 0, 0],
+      "AUDUSD": [1, 0, 0],
+      "CADJPY": [-1, 0, 1],
+      "EURAUD": [0, 0, -1],
+      "EURCAD": [1, 1, 0],
+      "EURGBP": [0, -1, -1],
+      "EURJPY": [-1, 0, 1],
+      "EURNZD": [0, 0, 0],
+      "EURUSD": [1, 0, 0],
+      "GBPAUD": [0, 0, 0],
+      "GBPCAD": [1, 1, 1],
+      "GBPJPY": [-1, 0, 1],
+      "GBPNZD": [0, 0, 0],
+      "GBPUSD": [1, 1, 0],
+      "NZDCAD": [0, 0, 0],
+      "NZDJPY": [0, 0, 1],
+      "NZDUSD": [1, 0, 0],
+      "USDCAD": [-1, 0, 0],
+      "USDJPY": [-1, 0, 0]
+    },
+    "raw": {
+      "AUD": [11, 10, 30],
+      "CAD": [13, 3, 12],
+      "EUR": [21, 11, 12],
+      "GBP": [21, 30, 30],
+      "JPY": [50, 0, 5],
+      "NZD": [10, 0, 10],
+      "USD": [6, 1, 0]
+    },
+    "final": {
+      "AUD": 3,
+      "CAD": -3,
+      "EUR": 0,
+      "GBP": 3,
+      "JPY": "i",
+      "NZD": 1,
+      "USD": -6
+    },
+    "gaps": {
+      "AUDUSD": 9,
+      "EURUSD": 6,
+      "GBPUSD": 9,
+      "NZDUSD": 7
+    }
+  },
+  {
+    "at": "2025-01-20T11:00",
+    "votes": {
+      "AUDCAD": [-1, 0, 1],
+      "AUDJPY": [-1, 0, 0],
+      "AUDNZD": [0, 0, 0],
+      "AUDUSD": [-1, 0, 0],
+      "CADJPY": [0, -1, 0],
+      "EURAUD": [0, 0, 0],
+      "EURCAD": [0, 0, 1],
+      "EURGBP": [0, 1, 0],
+      "EURJPY": [0, -1, 0],
+      "EURNZD": [1, 0, 0],
+      "EURUSD": [-1, 0, 0],
+      "GBPAUD": [0, -1, 0],
+      "GBPCAD": [0, 0, 0],
+      "GBPJPY": [0, -1, 0],
+      "GBPNZD": [0, -1, 0],
+      "GBPUSD": [-1, 0, 0],
+      "NZDCAD": [-1, 0, 1],
+      "NZDJPY": [-1, -1, 0],
+      "NZDUSD": [-1, 0, 0],
+      "USDCAD": [1, 0, 1],
+      "USDJPY": [0, -1, 0]
+    },
+    "raw": {
+      "AUD": [3, 10, 10],
+      "CAD": [21, 1, 4],
+      "EUR": [11, 11, 10],
+      "GBP": [1, 4, 0],
+      "JPY": [20, 50, 0],
+      "NZD": [4, 11, 10],
+      "USD": [50, 1, 10]
+    },
+    "final": {
+      "AUD": -3,
+      "CAD": -4,
+      "EUR": 0,
+      "GBP": -4,
+      "JPY": 5,
+      "NZD": -4,
+      "USD": 5
+    },
+    "gaps": {
+      "AUDJPY": -8,
+      "AUDUSD": -8,
+      "CADJPY": -9,
+      "EURJPY": -5,
+      "EURUSD": -5,
+      "GBPJPY": -9,
+      "GBPUSD": -9,
+      "NZDJPY": -9,
+      "NZDUSD": -9,
+      "USDCAD": 9
+    }
+  }
+]
