@@ -170,3 +170,33 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
   #fxd table{font-size:13px}
   #fxd h2{font-size:19px}
 }
+
+/* Trade Planner */
+#planner{max-width:900px;margin:auto;padding:12px;font-variant-numeric:tabular-nums}
+#planner h2,#planner h3{margin:0;font-size:16px}
+#planner h2{font-size:20px}
+.pl-title,.pl-line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.pl-title span,#planner p,#planner label,.pl-range{font-size:13px;color:#b7c6db;overflow-wrap:anywhere}
+.pl-panel{min-width:0;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;margin-top:12px}
+.pl-panel summary{color:var(--accent);font-weight:700;cursor:pointer}
+#planner input,#planner select,#planner textarea,#planner button{display:block;width:100%;min-width:0;min-height:44px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid #45556c;font:inherit;font-size:16px;margin-top:4px;padding:8px}
+#planner button{margin-top:12px;background:var(--accent);font-weight:700;color:var(--bg);cursor:pointer}
+#planner [hidden]{display:none}
+.pl-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.pl-fields label:first-child{grid-column:1/-1}
+.pl-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.pl-range{white-space:pre-line;margin-bottom:12px}
+#plan-output{margin-top:12px}
+.pl-line{padding:11px 0;border-top:1px solid #40506a}
+.pl-line div:last-child{font-weight:700;font-size:19px}
+.pl-stop{color:#ff9797}
+.pl-target{color:#60e5ae}
+.pl-note{font-size:13px;color:var(--accent)}
+#planner .pl-warn,#planner #plan-error{color:#ffd186}
+#plan-watch>div{padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+@media(max-width:640px){
+  .pl-layout{display:block}
+  #wfx-risk .trade{grid-template-columns:minmax(0,1fr) minmax(90px,1fr) auto}
+  #wfx-risk .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #wfx-risk .field{min-width:0}
+}

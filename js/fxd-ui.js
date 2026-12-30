@@ -127,7 +127,7 @@
       const withTF = state.current.format !== 'final';
       const rowClass = withTF ? 'fx-pair' : 'fx-pair no-tf';
       $('total').textContent = list.length + ' / 21';
-      $('status').textContent = list.length ? 'Select a pair to review in Risk Guard.' : 'No pairs qualify at this gap.';
+      $('status').textContent = list.length ? 'Select a pair to open Trade Planner.' : 'No pairs qualify at this gap.';
       $('list').innerHTML = ['LONG','SHORT'].map(d => {
         const matches = list.filter(x => x.direction === d);
         if (!matches.length) return '';
@@ -229,6 +229,7 @@
       const btn = e.target.closest('button[data-symbol]');
       if (btn?.dataset.symbol) openRisk(btn.dataset.symbol);
     };
+    global.addEventListener('wagfx:matrix-updated', refresh);
     global.addEventListener('storage', e => { if (e.key === key || !e.key) refresh(); });
     global.addEventListener('focus', () => {
       if (state && !editing) render();

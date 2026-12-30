@@ -17,6 +17,7 @@
     <h1 class="shell-brand">FXD System</h1>
     <nav class="shell-nav" role="tablist" aria-label="FXD System Modules">
       <button type="button" role="tab" data-shell-tab="matrix" aria-selected="true">FXD Bias</button>
+      <button type="button" role="tab" data-shell-tab="planner" aria-selected="false">Trade Planner</button>
       <button type="button" role="tab" data-shell-tab="risk" aria-selected="false">Risk Guard</button>
       <button type="button" role="tab" data-shell-tab="journal" aria-selected="false">Journal</button>
     </nav>
@@ -34,6 +35,9 @@
   <section class="shell-panel" data-shell-panel="matrix">
     <div id="fxd"></div>
   </section>
+  <section class="shell-panel" data-shell-panel="planner" hidden>
+    <div id="planner"></div>
+  </section>
   <section class="shell-panel" data-shell-panel="risk" hidden>
     <div id="wfx-risk"></div>
   </section>
@@ -47,6 +51,8 @@ window.__WAGFX_SHELL__ = true;
 </script>
 <script src="js/fxd.js"></script>
 <script src="js/fxd-ui.js"></script>
+<script src="js/planner.js"></script>
+<script src="js/planner-ui.js"></script>
 <script src="js/risk.js"></script>
 <script src="js/journal.js"></script>
 <script>
@@ -69,9 +75,15 @@ window.__WAGFX_SHELL__ = true;
     journal: window.WagFXJournal.mount(document.getElementById('wfx-journal'))
   };
 
+  instances.planner = window.FXDPlanner.mount(document.getElementById('planner'), plan => {
+    if (instances.risk.applyPlan(plan)) {
+      showTab('risk');
+      window.scrollTo(0, 0);
+    } else instances.planner.refresh();
+  });
   instances.matrix = FXD.mount(document.getElementById('fxd'), symbol => {
-    showTab('risk');
-    instances.risk.pickFXD(symbol);
+    showTab('planner');
+    instances.planner.refresh(symbol);
     window.scrollTo(0, 0);
   });
 
