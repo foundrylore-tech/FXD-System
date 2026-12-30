@@ -200,7 +200,7 @@ test('Full suite backup and restore • round trip, old backup and invalid FXD p
   };
   let blob;
   const component={mount:()=>({refresh(){}})};
-  const window={WagFXRisk:component,WagFXJournal:component};
+  const window={FXDPlanner:component,WagFXRisk:component,WagFXJournal:component};
   const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
   vm.runInNewContext(shell,{
     FXD:{...FXD,...component},window,localStorage,document:doc,history:{},location:{hash:''},

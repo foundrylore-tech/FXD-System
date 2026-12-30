@@ -1,8 +1,8 @@
 /* Network-first: online shows the latest deploy, offline uses the saved copy. */
-const CACHE = 'fxd-system-v4';
+const CACHE = 'fxd-system-v5';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
-  'js/fxd.js', 'js/fxd-ui.js', 'js/risk.js', 'js/journal.js',
+  'js/fxd.js', 'js/fxd-ui.js', 'js/planner.js', 'js/planner-ui.js', 'js/risk.js', 'js/journal.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
 

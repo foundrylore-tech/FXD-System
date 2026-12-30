@@ -136,7 +136,7 @@ const Store = {
     const r = Store.read(Config.KEYS.exposure);
     const valid = t => t && ALL_PAIRS.includes(t.symbol) && ['LONG', 'SHORT'].includes(t.direction) &&
                        Number.isFinite(t.riskPct) && t.riskPct > 0 && Config.STATUSES.includes(t.status);
-    const readable = r.ok && (r.data === null || Array.isArray(r.data));
+    const readable = r.ok && (r.data === null || (Array.isArray(r.data) && r.data.every(valid)));
     return {
       readable,
       list: readable && r.data ? r.data.filter(valid).map(t => Object.assign({}, t, { id: String(t.id).replace(/[^\w-]/g, '') })) : []
@@ -213,6 +213,7 @@ function mount(root) {
       <div class="muted" data-role="pickinfo" style="margin-top:6px"></div>
     </section>
 
+    <div data-role="plan" class="alert" hidden></div>
     <section class="card">
       <h2>Trade setup</h2>
       <div class="grid">
@@ -314,6 +315,32 @@ function mount(root) {
     return {FINAL, snapshot: matrix.info};
   }
 
+  // Rebuild from the source snapshot before allowing a planned pending ticket.
+  function checkedPlan(p) {
+    try {
+      const {current, gap} = global.FXD.load();
+      if (!current || p.at !== current.at || p.feed !== current.feed || p.threshold !== gap ||
+          p.symbol !== prefs.symbol || p.direction !== prefs.direction || prefs.orderType !== 'LIMIT') return null;
+      const fresh = global.FXDPlanner.plan(current, gap, p.symbol, p.prices);
+      if (fresh.reason || fresh.direction !== p.direction || fresh.gap !== p.gap ||
+          fresh.sl !== +prefs.sl || fresh.tp !== +prefs.tp ||
+          fresh.entry !== p.entry || fresh.stop !== p.stop || fresh.target !== p.target ||
+          Date.now()-fresh.stamp >= 3600000) return null;
+      return fresh;
+    } catch { return null; }
+  }
+
+  function applyPlan(p) {
+    matrix = Store.matrix();
+    if (!matrix.info || matrix.info.at !== p.at || matrix.info.feed !== p.feed ||
+        !matrix.shortlist.some(r=>r.symbol===p.symbol && r.direction===p.direction)) return false;
+    Object.assign(prefs,{symbol:p.symbol,direction:p.direction,orderType:'LIMIT',sl:String(p.sl),
+      tp:String(p.tp),adr:'',traveled:'',loggedId:null,plan:p});
+    fillForm(); savePrefs(); renderResults();
+    say('Review balance, costs, ADR and existing exposure before tracking.');
+    return true;
+  }
+
   /* ---------- evaluation ---------- */
   function evaluate() {
     const v = {
@@ -321,11 +348,25 @@ function mount(root) {
       friction: num(prefs.friction), adr: num(prefs.adr), traveled: num(prefs.traveled)
     };
     const pip = Calc.pipValue(prefs.symbol, prefs.rates);
-    const lot = Calc.lots(v.balance, v.riskPct, v.sl, pip.value);
+    const plan = prefs.plan && checkedPlan(prefs.plan);
+    const sizeStop = prefs.plan ? v.sl + v.friction : v.sl;
+    const lot = [v.balance,v.riskPct,sizeStop,pip.value].every(Number.isFinite)
+      ? Calc.lots(v.balance, v.riskPct, sizeStop, pip.value) : null;
+    if (lot && prefs.plan) {
+      lot.rounded = Math.min(lot.rounded, Math.floor(v.balance / 1000) / 100);
+      lot.micro = Math.round(lot.rounded * 100);
+    }
     const rr = Calc.ratios(v.sl, v.tp, v.friction);
     const adr = Calc.adr(v.adr, v.traveled, v.tp);
     const gates = [];
     const gate = (id, status, title, text) => gates.push({ id, status, title, text });
+
+    if (prefs.plan) {
+      if (!plan) gate('plan','FAIL','Planner','Plan expired or bias changed. Refresh in Trade Planner.');
+      if (!(v.friction >= 0 && v.friction < v.tp)) gate('cost','FAIL','Costs','Check friction against target distance.');
+      if (store.list.some(t=>t.id!==prefs.loggedId && t.symbol===prefs.symbol && t.status==='Pending'))
+        gate('duplicate','FAIL','Pending order','Review the existing pending ticket for this pair.');
+    }
 
     // 1. Risk %
     if (!(v.riskPct > 0)) gate('risk', 'WAIT', 'Risk per trade', 'Enter a risk % above 0.');
@@ -336,8 +377,8 @@ function mount(root) {
     // 2. Lot size
     if (!lot) gate('lot', 'WAIT', 'Lot size', pip.value === null ? `Enter the ${pip.conv.pair} rate.` : 'Enter balance, risk % and SL.');
     else if (lot.rounded < 0.01) {
-      const minPct = 0.01 * v.sl * pip.value / v.balance * 100;
-      gate('lot', 'FAIL', 'Lot size', `Below 0.01 lot. The minimum lot would risk ${pct(minPct)}. Skip, or use a tighter structural SL.`);
+      const minPct = 0.01 * sizeStop * pip.value / v.balance * 100;
+      gate('lot', 'FAIL', 'Lot size', prefs.plan ? 'Risk or planner cap allows less than 0.01 lot.' : `Below 0.01 lot. The minimum lot would risk ${pct(minPct)}. Skip, or use a tighter structural SL.`);
     } else if (pip.odd) gate('lot', 'WARN', 'Lot size', `Check the ${pip.conv.pair} rate: ${pip.rate} looks unusual.`);
     else if (pip.conv && Date.now() - prefs.rateAt[prefs.symbol.slice(3)] > 24 * 3600e3)
       gate('lot', 'WARN', 'Lot size', `The ${pip.conv.pair} rate is over 24h old. Re-enter it.`);
@@ -387,7 +428,7 @@ function mount(root) {
     // Count each pending/open ticket once, separately from per-currency exposure.
     const planned = store.list.reduce((n, t) => n + (t.status === 'Positive-SL-Risk-Free' ? 0 : t.riskPct), add);
     if (store.readable && v.riskPct > 0)
-      gate('aggregate', planned > 2 + 1e-9 ? 'WARN' : 'PASS', 'Combined planned exposure',
+      gate('aggregate', planned > 2 + 1e-9 ? (prefs.plan ? 'FAIL' : 'WARN') : 'PASS', 'Combined planned exposure',
         pct(planned) + ' including pending orders and this setup. Reference budget 2%.');
 
     const ctx = matrixContext();
@@ -405,7 +446,7 @@ function mount(root) {
 
     const has = s => gates.some(g => g.status === s);
     const verdict = has('FAIL') ? 'FAIL' : has('WAIT') ? 'INCOMPLETE' : has('WARN') ? 'CAUTION' : 'PASS';
-    return { v, pip, lot, rr, adr, gates, verdict, base, legs, add, logged, ctx };
+    return { v, pip, lot, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
   }
 
   /* ---------- rendering ---------- */
@@ -431,6 +472,10 @@ function mount(root) {
     const e = current = evaluate();
     const { v, pip, lot, rr, adr } = e;
 
+    $('plan').hidden = !prefs.plan;
+    $('plan').textContent = e.plan ? e.plan.symbol+' · Entry '+e.plan.entry+' · SL '+e.plan.stop+' · TP '+e.plan.target+
+      ' · Size includes friction and a 0.01 lot cap per full $1,000. Editing pair, side, order or distances switches to manual.' :
+      'Plan expired or changed. Return to Trade Planner for a fresh plan.';
     input('orderType').options[0].textContent = prefs.direction === 'LONG' ? 'Buy Limit' : 'Sell Limit';
     root.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', b.dataset.dir === prefs.direction));
     $('pipinfo').textContent = pip.value === null
@@ -456,8 +501,8 @@ function mount(root) {
       e.gates.map(g => `<div class="gate"><span class="badge ${tone[g.status]}">${g.status}</span>
         <div><b>${g.title}</b><div class="muted">${g.text}</div></div></div>`).join('');
 
-    root.querySelector('[data-act=journal]').disabled = !lot || !rr || journaled === signature();
-    root.querySelector('[data-act=add]').disabled = !(v.riskPct > 0) || e.logged || !store.readable;
+    root.querySelector('[data-act=journal]').disabled = !lot || !rr || (prefs.plan && (!e.plan || lot.rounded < 0.01)) || journaled === signature();
+    root.querySelector('[data-act=add]').disabled = !(v.riskPct > 0) || e.logged || !store.readable || blocked(e);
     renderExposure(e);
   }
 
@@ -504,13 +549,22 @@ function mount(root) {
   /* ---------- actions ---------- */
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const signature = () => JSON.stringify([prefs.symbol, prefs.direction, prefs.orderType, prefs.balance,
-    prefs.riskPct, prefs.sl, prefs.tp, prefs.friction, prefs.adr, prefs.traveled, prefs.rates[prefs.symbol.slice(3)]]);
+    prefs.riskPct, prefs.sl, prefs.tp, prefs.friction, prefs.adr, prefs.traveled, prefs.rates[prefs.symbol.slice(3)],prefs.plan]);
   const say = text => { $('msg').textContent = text; };
+
+  function blocked(e) {
+    return !!prefs.plan && (!e.plan || ['INCOMPLETE','FAIL'].includes(e.verdict));
+  }
 
   function addTrade() {
     store = Store.trades();
-    if (!store.readable || !(num(prefs.riskPct) > 0)) return;
+    matrix = Store.matrix();
+    const e = evaluate();
+    if (!store.readable || !(num(prefs.riskPct) > 0) || e.logged || blocked(e)) {
+      renderResults(); say('Review the current risk gates.'); return;
+    }
     const trade = {
+      ...(e.plan ? {plan:e.plan,lots:e.lot.rounded} : {}),
       id: newId(), symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction,
       riskPct: num(prefs.riskPct), status: prefs.orderType === 'LIMIT' ? 'Pending' : 'Open',
       orderType: prefs.orderType, createdAt: new Date().toISOString()
@@ -525,12 +579,12 @@ function mount(root) {
   function sendJournal() {
     clock = Clock.state(new Date());
     const e = evaluate();
-    if (!e.lot || !e.rr) return;
+    if (!e.lot || !e.rr || (prefs.plan && (!e.plan || e.lot.rounded < 0.01))) return;
     const quote = prefs.symbol.slice(3);
     const ok = Store.pushJournal({
       v: 1, id: newId(), createdAt: new Date().toISOString(), createdAtPHT: clock.time,
       symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction, orderType: prefs.orderType,
-      balance: e.v.balance, riskPct: e.v.riskPct, dollarRisk: e.lot.dollarRisk,
+      balance: e.v.balance, riskPct: e.v.riskPct, dollarRisk: e.plan ? e.lot.rounded * (e.v.sl + e.v.friction) * e.pip.value : e.lot.dollarRisk,
       slPips: e.v.sl, tpPips: e.v.tp, frictionPips: e.v.friction,
       pipValue: e.pip.value, conversionRate: prefs.rates[quote] || null,
       lotsExact: e.lot.exact, lots: e.lot.rounded,
@@ -538,6 +592,8 @@ function mount(root) {
       adrPips: e.adr ? e.v.adr : null, traveledPips: e.adr ? e.v.traveled : null,
       pctRemainingADR: e.adr && Number.isFinite(e.adr.pct) ? e.adr.pct : null,
       verdict: e.verdict, gates: e.gates.map(g => ({ id: g.id, status: g.status, note: g.text })),
+      ...(e.plan ? {plan:e.plan, entry:+e.plan.entry, sl:+e.plan.stop, tp:+e.plan.target,
+        mode:'Demo Forward Test', notes:'FXD plan · '+e.plan.at.replace('T',' ')+' PH · Confirm actual fill before recording results.'} : {}),
       matrix: e.ctx
     });
     if (ok) journaled = signature();
@@ -554,6 +610,7 @@ function mount(root) {
       prefs.rateAt[quote] = Date.now();
     } else if (el.dataset.k) {
       const k = el.dataset.k;
+      if (['symbol','orderType','sl','tp'].includes(k)) { delete prefs.plan; prefs.loggedId=null; }
       prefs[k] = el.value;
       if (k === 'symbol') {
         prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
@@ -577,7 +634,7 @@ function mount(root) {
     } else if (el.dataset.status) {
       store = Store.trades();
       const t = store.list.find(x => x.id === el.dataset.status);
-      if (t) { t.status = el.value; Store.saveTrades(store.list); }
+      if (store.readable && t) { t.status = el.value; Store.saveTrades(store.list); }
       renderTrades(); renderResults();
     }
   });
@@ -585,7 +642,7 @@ function mount(root) {
   root.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn) return;
-    if (btn.dataset.dir) { prefs.direction = btn.dataset.dir; prefs.loggedId = null; say(''); savePrefs(); renderResults(); }
+    if (btn.dataset.dir) { if (prefs.direction !== btn.dataset.dir) delete prefs.plan; prefs.direction = btn.dataset.dir; prefs.loggedId = null; say(''); savePrefs(); renderResults(); }
     else if (btn.dataset.act === 'add') addTrade();
     else if (btn.dataset.act === 'journal') sendJournal();
     else if (btn.dataset.remove) {
@@ -596,6 +653,7 @@ function mount(root) {
       }
       armed = null;
       store = Store.trades();
+      if (!store.readable) { renderTrades(); return; }
       store.list = store.list.filter(t => t.id !== btn.dataset.remove);
       Store.saveTrades(store.list);
       renderTrades(); renderResults();
@@ -620,6 +678,7 @@ function mount(root) {
   function pickFXD(symbol) {
     const row = matrix.shortlist.find(x => x.symbol === symbol);
     if (!row) return;
+    delete prefs.plan;
     prefs.symbol = row.symbol;
     prefs.direction = row.direction;
     prefs.loggedId = null;
@@ -630,7 +689,7 @@ function mount(root) {
 
   fillForm(); fillPick(); renderTrades(); renderClock(); renderResults();
   const timer = setInterval(tick, 1000);
-  return { refresh, pickFXD, destroy: () => clearInterval(timer), evaluate: () => current };
+  return { refresh, pickFXD, applyPlan, destroy: () => clearInterval(timer), evaluate: () => current };
 }
 
 /* ================= 6. PUBLIC API ================= */
