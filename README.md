@@ -2,9 +2,9 @@
 
 Offline-capable static FX workspace. Open index.html directly or serve the repository root on GitHub Pages. No build, API keys or account required. Install the PWA over HTTPS. Data stays in the browser. Use **Backup All** before switching devices, then **Restore All**. The browser does not fetch live quotes, subscribe to TradingView or place orders.
 
-## Bias Matrix
+## FXD Bias
 
-**FXD scores** is the default. Try the September 2024 and January 2025 samples without changing your saved inputs. Enter the Manila H1 close and feed for one snapshot. Confirm all pairs come from the same time and broker. Choose one input method.
+Enter the Manila H1 close and feed for one snapshot. Confirm all pairs come from the same time and broker. Choose one input method.
 
 | Input | Rows | Format per row |
 | --- | ---: | --- |
@@ -17,17 +17,17 @@ Use one symbol per line, no column headers, decimal points for prices and comma 
 
 **Save snapshot** recalculates all 21 pairs. The minimum gap defaults to 5 and at least one currency needs magnitude 4 or more. The display TF comes from the larger absolute score, ties favor D1 then H4 then H1. Changes compare the last two saved snapshots using the current gap threshold. Data older than one hour needs review. A bias is a direction to investigate, not an entry instruction.
 
-**Legacy matrix** retains the independent net-scored D1/H4/H1 workflow with optional CHF, percent-change paste and local records. Switching modes changes the source for Risk Guard. Legacy matrix JSON and FXD snapshots are separate. Full backup includes both when present.
+FXD is the only scoring source. Old backups still retain the original matrix records as an archive. Restoring a backup with the former mode selected opens the saved FXD snapshot if present. There is no conversion from net scores. The historical examples now live in `tests/cards.json`.
 
 ## Risk Guard and Journal
 
-Tap a saved pair to load its direction into Risk Guard. This resets pair-specific SL, TP and ADR inputs. The checklist uses the selected source. FXD records the FINAL gap and snapshot metadata in the journal. A missing or opposite FXD direction fails its gate. A matching stale snapshot triggers a warning. Risk Guard checks nominal reward relative to risk at TP distances of 50, 100, 200 and 300 pips (2, 3, 4 and 5 respectively). At 400+ it flags manual review. Net R:R after friction is displayed separately. Combined planned exposure warns above the 2% example budget and counts pending and open tickets once each, excluding those marked risk-free. Exposure and journal records are manual. The app does not enforce broker limits.
+Tap a saved pair to load its direction into Risk Guard. This resets pair-specific SL, TP and ADR inputs. New setups use the 21 FXD pairs. Previously saved CHF exposures and journal records remain readable. FXD records the FINAL gap and snapshot metadata in the journal. A missing or opposite FXD direction fails its gate. A matching stale snapshot triggers a warning. Risk Guard checks nominal reward relative to risk at TP distances of 50, 100, 200 and 300 pips (2, 3, 4 and 5 respectively). At 400+ it flags manual review. Net R:R after friction is displayed separately. Combined planned exposure warns above the 2% example budget and counts pending and open tickets once each, excluding those marked risk-free. Exposure and journal records are manual. The app does not enforce broker limits.
 
 ## Other components
 
 - `pinescript/wagfx_htf_mobile.pine` is the separate WagScore Test v2 indicator (Pine v6). There is no web data bridge.
 - `excel/` contains the separate workbook and Python generator.
-- `js/matrix.js` runs Legacy. `js/fxd.js` and `js/fxd-ui.js` implement the new engine and interface. Bump the service worker cache name when deploying shell changes.
+- `js/fxd.js` and `js/fxd-ui.js` implement the new engine and interface. Bump the service worker cache name when deploying shell changes.
 
 ## Verification
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fxd system · Manual FX Workflow</title>
+<title>FXD System · Manual FX Workflow</title>
 <meta name="theme-color" content="#0f172a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -14,20 +14,15 @@
 
 <header class="shell-header">
   <div class="shell-inner">
-    <div class="shell-brand">
-      <div>
-        <h1>Fxd system</h1>
-        <small>Bias First · Structure Second · R:R &amp; Exposure Guard</small>
-      </div>
-    </div>
-    <nav class="shell-nav" role="tablist" aria-label="Fxd system Modules">
-      <button type="button" role="tab" data-shell-tab="matrix" aria-selected="true">1. Bias Matrix</button>
-      <button type="button" role="tab" data-shell-tab="risk" aria-selected="false">2. Risk Guard</button>
-      <button type="button" role="tab" data-shell-tab="journal" aria-selected="false">3. Journal &amp; Audit</button>
+    <h1 class="shell-brand">FXD System</h1>
+    <nav class="shell-nav" role="tablist" aria-label="FXD System Modules">
+      <button type="button" role="tab" data-shell-tab="matrix" aria-selected="true">FXD Bias</button>
+      <button type="button" role="tab" data-shell-tab="risk" aria-selected="false">Risk Guard</button>
+      <button type="button" role="tab" data-shell-tab="journal" aria-selected="false">Journal</button>
     </nav>
     <div class="shell-actions">
       <button type="button" id="shell-install" hidden>Install App</button>
-      <button type="button" id="shell-backup-all" title="Export all matrix, risk, journal, and checklist data">Backup All</button>
+      <button type="button" id="shell-backup-all" title="Export all FXD, risk, journal, and checklist data">Backup All</button>
       <label class="btn" title="Restore full suite backup JSON">Restore All<input type="file" id="shell-restore-all" accept=".json,application/json" hidden></label>
     </div>
   </div>
@@ -38,7 +33,6 @@
 <main class="shell-main">
   <section class="shell-panel" data-shell-panel="matrix">
     <div id="fxd"></div>
-    <div id="wfx-matrix" hidden></div>
   </section>
   <section class="shell-panel" data-shell-panel="risk" hidden>
     <div id="wfx-risk"></div>
@@ -53,7 +47,6 @@ window.__WAGFX_SHELL__ = true;
 </script>
 <script src="js/fxd.js"></script>
 <script src="js/fxd-ui.js"></script>
-<script src="js/matrix.js"></script>
 <script src="js/risk.js"></script>
 <script src="js/journal.js"></script>
 <script>
@@ -62,7 +55,7 @@ window.__WAGFX_SHELL__ = true;
 
   const SUITE_KEYS = [
     FXD.key,
-    'wagfx_matrix_v1',
+    'wagfx_matrix_v1', // Archive only. Preserve older backups without using these scores.
     'wagfx_exposure_v1',
     'wagfx_journal_v1',
     'wagfx_checklists_v1',
@@ -72,12 +65,11 @@ window.__WAGFX_SHELL__ = true;
   const TAB_KEY = 'wagfx_active_tab_v1';
 
   const instances = {
-    matrix: window.WagFXMatrix.mount(document.getElementById('wfx-matrix')),
     risk: window.WagFXRisk.mount(document.getElementById('wfx-risk')),
     journal: window.WagFXJournal.mount(document.getElementById('wfx-journal'))
   };
 
-  const fxd = FXD.mount(document.getElementById('fxd'), document.getElementById('wfx-matrix'), symbol => {
+  instances.matrix = FXD.mount(document.getElementById('fxd'), symbol => {
     showTab('risk');
     instances.risk.pickFXD(symbol);
     window.scrollTo(0, 0);
@@ -101,7 +93,6 @@ window.__WAGFX_SHELL__ = true;
     });
     try { localStorage.setItem(TAB_KEY, name); } catch (e) {}
     if (history.replaceState) history.replaceState(null, '', '#' + name);
-    if (name === 'matrix') fxd.refresh();
     if (instances[name] && typeof instances[name].refresh === 'function') {
       instances[name].refresh();
     }
@@ -135,7 +126,7 @@ window.__WAGFX_SHELL__ = true;
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Exported full Fxd system backup JSON.');
+    toast('Exported full FXD System backup JSON.');
   });
 
   document.getElementById('shell-restore-all').addEventListener('change', e => {
@@ -146,7 +137,7 @@ window.__WAGFX_SHELL__ = true;
       if (!parsed || parsed.app !== 'fxd-system-suite' || !parsed.storage || typeof parsed.storage !== 'object') {
         throw new Error('Invalid full backup format');
       }
-      if (Object.hasOwn(parsed.storage, FXD.key)) FXD.validate(parsed.storage[FXD.key]);
+      if (Object.hasOwn(parsed.storage, FXD.key)) parsed.storage[FXD.key] = FXD.validate(parsed.storage[FXD.key]);
       let count = 0;
       SUITE_KEYS.forEach(k => {
         if (Object.prototype.hasOwnProperty.call(parsed.storage, k)) {
@@ -154,7 +145,6 @@ window.__WAGFX_SHELL__ = true;
           count++;
         }
       });
-      fxd.refresh();
       Object.values(instances).forEach(inst => inst && inst.refresh && inst.refresh());
       toast(`Restored ${count} module store(s) from ${file.name}.`);
     }).catch(() => {

@@ -74,7 +74,7 @@ test('Incomplete, duplicate, unbalanced, malformed or future input is rejected',
   assert.throws(()=>FXD.validate({...state,previous:{}}));
 });
 
-test('Risk Guard and journal use the selected scoring engine without rewriting legacy data',()=>{
+test('Risk Guard and journal use only FXD and preserve historical records',()=>{
   const saved=new Map();
   global.window=global;
   global.__WAGFX_SHELL__=true;
@@ -88,11 +88,19 @@ test('Risk Guard and journal use the selected scoring engine without rewriting l
   const current={format:'card',text:sample(cards[0]),at:cards[0].at,feed:'OANDA'};
   const state={v:1,gap:5,source:'fxd',current,previous:null};
   saved.set(FXD.key,JSON.stringify(state));
-  const row=Store.matrix().byTF.FINAL.find(x=>x.symbol==='EURUSD');
+  const row=Store.matrix().shortlist.find(x=>x.symbol==='EURUSD');
   assert.equal(row.direction,'LONG');
   assert.equal(global.WagFXJournal.Trade.normalize({matrix:{FINAL:row}},0).gapScore,6);
   saved.set(FXD.key,JSON.stringify({...state,source:'legacy'}));
-  assert.equal(Store.matrix().byTF.D1[0].direction,'SHORT');
+  assert.deepEqual(FXD.load(),state);
+  assert.deepEqual(Store.matrix().shortlist.find(x=>x.symbol==='EURUSD'),row);
+  assert.equal(global.WagFXJournal.Trade.normalize({matrix:{D1:{gap:8}}},0).gapScore,8);
+  saved.delete(FXD.key);
+  assert.deepEqual(Store.matrix().shortlist,[]);
+  for (const config of [global.WagFXJournal.Config,global.WagFXRisk.Config])
+    assert.deepEqual([...config.PAIRS].sort(),[...FXD.pairs].sort());
+  saved.set('wagfx_exposure_v1',JSON.stringify([{id:'old',symbol:'USDCHF',direction:'LONG',riskPct:1,status:'Open'}]));
+  assert.equal(Calc.exposure(Store.trades().list).CHF.short,1);
   saved.set(FXD.key,'broken');
   assert.equal(Store.matrix().error,true);
   assert.equal(saved.get('wagfx_matrix_v1'),legacy);
@@ -100,7 +108,7 @@ test('Risk Guard and journal use the selected scoring engine without rewriting l
   assert.equal(Calc.bracket(400).beyond,true);
 });
 
-test('Snapshot editor • samples, drafts, save, changes and legacy switching', () => {
+test('Snapshot editor • drafts, save, changes and FXD handoff', () => {
   // Exercise handlers without a browser or network.
   const saved = new Map();
   global.window=global;
@@ -126,22 +134,18 @@ test('Snapshot editor • samples, drafts, save, changes and legacy switching', 
     root.onclick({target:{closest:()=>button}});
   }
   let picked;
-  const legacy={};
-  FXD.mount(root,legacy,s=>{picked=s;});
+  FXD.mount(root,s=>{picked=s;});
+  assert.equal(el('results').hidden,true);
+  assert.equal(el('old'),undefined);
   click('save');
-  assert.equal(saved.size,0);
-  el('AUD').value='3';
-  click(null,{demo:'0'});
-  assert.equal(el('total').textContent,'4 / 21');
-  click(null,{demo:'1'});
-  assert.equal(el('total').textContent,'10 / 21');
-  click('new');
-  assert.equal(el('AUD').value,'3');
   assert.equal(saved.size,0);
   for (const [c,v] of Object.entries(cards[0].final)) el(c).value=String(v);
   el('at').value=cards[0].at;
   click('save');
   assert.equal(FXD.load().current.format,'final');
+  assert.equal(el('results').hidden,false);
+  assert.equal(el('total').textContent,'4 / 21');
+  assert.doesNotMatch(el('list').innerHTML,/>TF</);
   click(null,{symbol:'GBPUSD'});
   assert.equal(picked,'GBPUSD');
   click('new');
@@ -153,16 +157,19 @@ test('Snapshot editor • samples, drafts, save, changes and legacy switching', 
   el('at').value=cards[1].at;
   el('text').value=sample(cards[1]);
   click('save');
+  assert.equal(el('total').textContent,'10 / 21');
+  assert.match(el('list').innerHTML,/>TF</);
   assert.match(el('review').textContent,/Flip SELL AUDUSD/);
   assert.equal(FXD.load().previous.at,cards[0].at);
   el('gap').value='8';
   el('gap').onchange();
   assert.equal(el('total').textContent,'8 / 21');
-  click('old');
-  assert.equal(legacy.hidden,false);
-  assert.equal(FXD.load().source,'legacy');
-  click('main');
-  assert.equal(legacy.hidden,true);
+  click('edit');
+  assert.equal(el('results').hidden,true);
+  el('text').value='';
+  click('cancel');
+  assert.equal(el('results').hidden,false);
+  assert.equal(FXD.load().current.text,sample(cards[1]));
   assert.equal(FXD.load().gap,8);
 });
 
@@ -181,7 +188,7 @@ test('Full suite backup and restore • round trip, old backup and invalid FXD p
   };
   let blob;
   const component={mount:()=>({refresh(){}})};
-  const window={WagFXMatrix:component,WagFXRisk:component,WagFXJournal:component};
+  const window={WagFXRisk:component,WagFXJournal:component};
   const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
   vm.runInNewContext(shell,{
     FXD:{...FXD,...component},window,localStorage,document:doc,history:{},location:{hash:''},
@@ -191,6 +198,7 @@ test('Full suite backup and restore • round trip, old backup and invalid FXD p
   const state={v:1,gap:5,source:'fxd',current,previous:null};
   storage.set(FXD.key,JSON.stringify(state));
   storage.set('wagfx_journal_v1','[{"id":"keep"}]');
+  storage.set('wagfx_matrix_v1','{"archive":true}');
   elements['shell-backup-all'].click();
   const payload=JSON.parse(await blob.text());
   assert.deepEqual(payload.storage[FXD.key],state);
@@ -203,6 +211,10 @@ test('Full suite backup and restore • round trip, old backup and invalid FXD p
   await restore(payload);
   assert.deepEqual(JSON.parse(storage.get(FXD.key)),state);
   assert.equal(storage.get('wagfx_journal_v1'),'[{"id":"keep"}]');
+  assert.equal(storage.get('wagfx_matrix_v1'),'{"archive":true}');
+  payload.storage[FXD.key].source='legacy';
+  await restore(payload);
+  assert.deepEqual(JSON.parse(storage.get(FXD.key)),state);
   payload.storage[FXD.key].v=999;
   payload.storage.wagfx_journal_v1=[];
   await restore(payload);
@@ -211,4 +223,64 @@ test('Full suite backup and restore • round trip, old backup and invalid FXD p
   await restore(payload);
   assert.deepEqual(JSON.parse(storage.get(FXD.key)),state);
   assert.equal(storage.get('wagfx_journal_v1'),'[]');
+});
+
+test('The offline shell contains the active assets only',()=>{
+  const fs=require('node:fs'), path=require('node:path');
+  const file=name=>path.join(__dirname,'..',name);
+  const read=name=>fs.readFileSync(file(name),'utf8');
+  const worker=read('sw.js');
+  const assets=[...worker.match(/const FILES = \[([^]*?)\]/)[1].matchAll(/'([^']+)'/g)].map(m=>m[1]);
+  for(const asset of assets) assert.ok(fs.existsSync(file(asset)),asset);
+  for(const [,src] of read('index.html').matchAll(/<script src="([^"]+)"/g)) assert.ok(assets.includes(src),src);
+  assert.doesNotMatch(['index.html','js/fxd-ui.js','css/styles.css','sw.js'].map(read).join(' '),
+    /WagFXMatrix|wfx-matrix|js\/matrix\.js|fx-switch|data-demo|fx-old/);
+});
+
+test('Risk Guard quick pick and handoff use FINAL even with an old mode preference',()=>{
+  const saved=new Map();
+  global.window=global;
+  global.FXD=FXD;
+  global.__WAGFX_SHELL__=true;
+  global.localStorage={getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)};
+  global.addEventListener=()=>{};
+  require('../js/risk');
+  const controls=new Map();
+  const root={
+    set innerHTML(html) {
+      for(const [,attr,val] of html.matchAll(/data-(role|k|act)="([^"]+)"/g))
+        controls.set('[data-'+attr+'='+val+']',{dataset:{[attr]:val},style:{},options:[{}]});
+    },
+    addEventListener(k,fn){this[k]=fn;},
+    querySelector:s=>controls.get(s.replaceAll('"','')),
+    querySelectorAll:s=>s==='[data-k]'?[...controls.values()].filter(x=>x.dataset.k):[]
+  };
+  const prefs='wagfx_risk_prefs_v1';
+  saved.set(prefs,JSON.stringify({symbol:'USDCHF',sl:'55',tp:'110',includeCHF:true}));
+  const risk=global.WagFXRisk.mount(root);
+  try {
+    const gate=()=>risk.evaluate().gates.find(x=>x.id==='fxd');
+    const pick=root.querySelector('[data-role=pick]');
+    assert.equal(pick.hidden,true);
+    assert.equal(gate().status,'WAIT');
+    assert.match(root.querySelector('[data-k=symbol]').innerHTML,/USDCHF/);
+    const current={format:'card',text:sample(cards[1]),at:cards[1].at,feed:'OANDA'};
+    saved.set(FXD.key,JSON.stringify({v:1,gap:5,current,source:'legacy',previous:null}));
+    risk.refresh();
+    assert.equal(pick.hidden,false);
+    risk.pickFXD('AUDUSD');
+    const stored=JSON.parse(saved.get(prefs));
+    assert.deepEqual([stored.symbol,stored.direction,stored.sl,stored.tp],['AUDUSD','SHORT','','']);
+    assert.doesNotMatch(root.querySelector('[data-k=symbol]').innerHTML,/CHF/);
+    assert.equal(risk.evaluate().ctx.FINAL.gap,8);
+    assert.equal(gate().status,'WARN'); // historical snapshot
+    pick.value='USDCAD';
+    root.change({target:pick});
+    assert.equal(JSON.parse(saved.get(prefs)).direction,'LONG');
+    assert.equal(risk.evaluate().ctx.FINAL.gap,9);
+    saved.delete(FXD.key);
+    risk.refresh();
+    assert.equal(pick.hidden,true);
+    assert.equal(gate().status,'WAIT');
+  } finally { risk.destroy(); }
 });
