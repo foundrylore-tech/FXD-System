@@ -7,8 +7,7 @@ const Config = {
   MODES: ['Backtest', 'Demo Forward Test', 'Live'],
   HORIZONS: ['Intraday', 'Multi-Day Swing'],
   PAIRS: ('EURUSD GBPUSD AUDUSD NZDUSD USDJPY USDCAD EURGBP EURJPY EURAUD EURCAD EURNZD ' +
-          'GBPJPY GBPAUD GBPCAD GBPNZD AUDJPY AUDCAD AUDNZD NZDJPY NZDCAD CADJPY ' +
-          'USDCHF EURCHF GBPCHF AUDCHF NZDCHF CADCHF CHFJPY').split(' '),
+          'GBPJPY GBPAUD GBPCAD GBPNZD AUDJPY AUDCAD AUDNZD NZDJPY NZDCAD CADJPY').split(' '),
   VIOLATIONS: ['TP below 50p', 'R:R below bracket', 'Over-cap correlation', 'Moved SL against plan',
     'Risk above limit', 'Against D1 bias', 'Outside FXD bias', 'No structural SL', 'Traded in rollover window', 'Skipped 9-point gate'],
   GATE: { minTrades: 100, minExpectancy: 0.15, ddWarn: 15, ddFail: 20 },
@@ -26,21 +25,21 @@ const Config = {
       'Redraw D1 flip zones (max 4–6 per chart)',
       'Check CFTC COT (Wed & Fri 3:30 PM New York = Thu & Sat 4:30 AM PHT; 3:30 AM during US daylight time)',
       'Check central bank rates and the Tier-1 calendar',
-      'Compute the weekly D1 matrix'] },
+      'Review weekly levels against FXD FINAL'] },
     am: { title: 'Daily · Morning (PHT)', reset: 'day', items: [
       'Pre-session rollover and news check',
-      'Update H4 / H1 matrix',
-      'Pick 2–4 winning charts; check ADR and 50-pip space',
+      'Save the current FXD snapshot',
+      'Review shortlisted charts for ADR and 50-pip space',
       'Place or prune pending orders'] },
     pm: { title: 'Daily · Before Sleep (PHT)', reset: 'day', items: [
-      'Update H4 / H1 matrix and news for overnight',
+      'Check the latest FXD snapshot and overnight news',
       'Prune pending orders that no longer qualify',
-      'Manage open trades: HOLD if D1 and H1–H4 agree',
-      'Manage open trades: POSITIVE SL if H1–H4 bias fades but D1 is intact',
+      'Check total risk across pending and open trades',
+      'Confirm stops and targets against the trade plan',
       'Review open positions if the saved direction changes'] },
     gate: { title: '9-Point Pre-Trade Execution Gate', reset: 'day', items: [
       'Outside the rollover window; no Tier-1 news about to hit these currencies',
-      'Check FXD FINAL or legacy D1 shortlist and minimum gap',
+      'Confirm FXD FINAL direction and minimum gap',
       'Review H4 / H1 and the snapshot time',
       'Entry is at a marked level (PWH/PWL, PMH/PML or D1 flip zone)',
       'Structural SL is defined before entry',
@@ -365,7 +364,7 @@ function mount(root) {
     `<label class="field">${text}<input name="${k}" type="${type}" ${type === 'number' ? 'step="any" inputmode="decimal"' : ''}></label>`;
 
   root.innerHTML = `
-    <h1>FX Journal and Audit</h1>
+    <h1>Journal</h1>
     <section class="card">
       <div class="row between"><b data-role="time"></b><span data-role="market"></span></div>
       <div class="sessions" data-role="sessions"></div>
@@ -418,7 +417,7 @@ function mount(root) {
         <div data-role="list"></div>
       </section>
       <section class="card">
-        <h2>Export and backup</h2>
+        <h2>Journal export and backup</h2>
         <div class="row">
           <button data-act="csv">Export CSV (Excel)</button>
           <button data-act="backup">Backup JSON</button>
@@ -538,6 +537,8 @@ function mount(root) {
     editing = id;
     const raw = journal.entries.find(x => x.id === id);
     const t = raw ? Trade.normalize(raw, 0) : null;
+    // Temporary options for historical trades must not leak into new entries.
+    Array.from(field('symbol').options).filter(o => !Config.PAIRS.includes(o.value)).forEach(o => o.remove());
     form.reset();
     form.hidden = false;
     $('formtitle').textContent = t ? 'Edit trade' : 'New trade';
@@ -557,6 +558,8 @@ function mount(root) {
       const ticked = t.violations || Trade.suggestions(t);
       form.querySelectorAll('[name=violation]').forEach(x => x.checked = ticked.includes(x.value));
     }
+    const historical = form.querySelector('[name=violation][value="Against D1 bias"]');
+    historical.parentElement.hidden = !historical.checked;
     preview();
     form.scrollIntoView({ block: 'start' });
   }

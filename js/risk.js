@@ -4,7 +4,7 @@
 /* ================= 1. CONFIG ================= */
 const Config = {
   KEYS: {
-    matrix: 'wagfx_matrix_v1', exposure: 'wagfx_exposure_v1',
+    exposure: 'wagfx_exposure_v1',
     journal: 'wagfx_journal_v1', prefs: 'wagfx_risk_prefs_v1'
   },
   PAIRS: ('EURUSD GBPUSD AUDUSD NZDUSD USDJPY USDCAD EURGBP EURJPY EURAUD EURCAD EURNZD ' +
@@ -163,27 +163,14 @@ const Store = {
   },
 
   matrix() {
-    if (global.FXD) {
-      try {
-        const {source, gap, current} = global.FXD.load();
-        if (source === 'fxd') {
-          const data = current && global.FXD.evaluate(current, gap);
-          return {fxd: true, byTF: {FINAL: data?.shortlist || []}, stamp: data?.stamp,
-            info: current && {at: current.at, feed: current.feed, format: current.format, gap}};
-        }
-      } catch {
-        return {fxd: true, byTF: {FINAL: []}, error: true};
-      }
+    try {
+      const {gap, current} = global.FXD.load();
+      const data = current && global.FXD.evaluate(current, gap);
+      return {shortlist: data?.shortlist || [], stamp: data?.stamp,
+        info: current && {at: current.at, feed: current.feed, format: current.format, gap}};
+    } catch {
+      return {shortlist: [], error: true};
     }
-    const d = Store.read(Config.KEYS.matrix).data;
-    if (!d || typeof d !== 'object') return null;
-    const byTF = d.shortlistByTF || { D1: d.shortlist || [] };
-    const clean = {};
-    ['D1', 'H4', 'H1'].forEach(tf => {
-      clean[tf] = (Array.isArray(byTF[tf]) ? byTF[tf] : []).filter(x =>
-        x && ALL_PAIRS.includes(x.symbol) && ['LONG', 'SHORT'].includes(x.direction) && Number.isFinite(x.gap));
-    });
-    return { byTF: clean, updatedAt: d.updatedAtByTF || {}, coverage: d.coverage || {} };
   }
 };
 
@@ -191,11 +178,12 @@ const Store = {
 function mount(root) {
   const DEFAULTS = {
     balance: '', riskPct: '1.0', symbol: 'EURUSD', direction: 'LONG', orderType: 'LIMIT',
-    sl: '', tp: '', friction: '2.0', adr: '', traveled: '', includeCHF: false,
+    sl: '', tp: '', friction: '2.0', adr: '', traveled: '',
     cap: Config.CAP_DEFAULT, rates: {}, rateAt: {}, loggedId: null
   };
   const saved = Store.read(Config.KEYS.prefs).data;
   const prefs = Object.assign({}, DEFAULTS, saved || {});
+  delete prefs.includeCHF;
   prefs.rates = Object.assign({}, prefs.rates);
   prefs.rateAt = Object.assign({}, prefs.rateAt);
   if (!ALL_PAIRS.includes(prefs.symbol)) prefs.symbol = 'EURUSD';
@@ -214,13 +202,13 @@ function mount(root) {
 
   root.innerHTML = `
     <div class="row" style="justify-content:space-between">
-      <div><h1>FX Pre-Trade Risk Guard</h1><div class="muted">Lot size · rule gates · currency exposure</div></div>
+      <h1>Risk Guard</h1>
       <b data-role="time"></b>
     </div>
     <div data-role="clock"></div>
 
-    <section class="card" data-role="pickcard">
-      <h2>Quick pick from Matrix</h2>
+    <section class="card">
+      <h2>FXD shortlist</h2>
       <select data-role="pick" aria-label="Shortlisted pairs"></select>
       <div class="muted" data-role="pickinfo" style="margin-top:6px"></div>
     </section>
@@ -234,12 +222,9 @@ function mount(root) {
         <label class="field">Order type<select data-k="orderType">
           <option value="LIMIT"></option><option value="MANUAL">Manual Re-Entry</option></select></label>
       </div>
-      <div class="row" style="margin-top:10px">
-        <div class="row seg">
-          <button class="long" data-dir="LONG">▲ Long</button>
-          <button class="short" data-dir="SHORT">▼ Short</button>
-        </div>
-        <label><input type="checkbox" data-k="includeCHF"> CHF pairs</label>
+      <div class="row seg" style="margin-top:10px">
+        <button class="long" data-dir="LONG">▲ Long</button>
+        <button class="short" data-dir="SHORT">▼ Short</button>
       </div>
       <div class="grid" style="margin-top:10px">
         ${field('sl', 'Structural SL (pips)')}
@@ -295,11 +280,11 @@ function mount(root) {
   function savePrefs() { prefs.marketDay = phDay(); Store.write(Config.KEYS.prefs, prefs); }
 
   function fillForm() {
-    const list = prefs.includeCHF ? ALL_PAIRS : Config.PAIRS;
+    // Keep a saved CHF setup legible until the user chooses an FXD pair.
+    const list = Config.PAIRS.includes(prefs.symbol) ? Config.PAIRS : [...Config.PAIRS, prefs.symbol];
     input('symbol').innerHTML = list.map(s => `<option value="${s}">${Calc.label(s)}</option>`).join('');
     root.querySelectorAll('[data-k]').forEach(el => {
-      if (el.type === 'checkbox') el.checked = prefs[el.dataset.k];
-      else el.value = prefs[el.dataset.k];
+      el.value = prefs[el.dataset.k];
     });
     $('cap').value = prefs.cap;
     fillRate();
@@ -314,33 +299,19 @@ function mount(root) {
   }
 
   function fillPick() {
-    const tfs = matrix ? Object.keys(matrix.byTF).filter(tf => matrix.byTF[tf].length) : [];
-    $('pickcard').style.display = matrix ? '' : 'none';
-    if (!matrix) return;
-    $('pick').disabled = !tfs.length;
-    $('pick').innerHTML = `<option value="">${tfs.length ? 'Choose a shortlisted pair…' : 'No shortlisted pairs yet'}</option>` +
-      tfs.map(tf => `<optgroup label="${tf} shortlist">` + matrix.byTF[tf].map((x, i) =>
-        `<option value="${tf}:${i}">${Calc.label(x.symbol)} · ${x.direction === 'LONG' ? 'Long' : 'Short'} · gap ${x.gap}${x.complete === false ? ' · partial' : ''}</option>`
-      ).join('') + '</optgroup>').join('');
-    if (matrix.fxd) {
-      const info = matrix.info;
-      $('pickinfo').textContent = matrix.error ? 'Invalid FXD storage. Check your backup.' : !info ?
-        'Save an FXD snapshot in Bias Matrix first.' :
-        `FXD FINAL · ${info.at.replace('T',' ')} PH · ${info.feed} · gap ≥ ${info.gap}`;
-      return;
-    }
-    const at = Date.parse(matrix.updatedAt.D1);
-    const hours = (Date.now() - at) / 3600e3;
-    $('pickinfo').innerHTML = !at ? '<span class="c-warn">No D1 data in the matrix yet.</span>'
-      : hours > 24 ? `<span class="c-warn">⚠️ D1 matrix data is ${Math.floor(hours)} hours old. Update Module 1 first.</span>`
-      : `D1 matrix updated ${hours < 1 ? 'less than an hour' : Math.floor(hours) + 'h'} ago.`;
+    const {shortlist, info, error} = matrix;
+    $('pick').hidden = !shortlist.length;
+    $('pick').innerHTML = '<option value="">Choose a pair…</option>' + shortlist.map(x =>
+      `<option value="${x.symbol}">${Calc.label(x.symbol)} · ${x.direction === 'LONG' ? 'Long' : 'Short'} · gap ${x.gap}</option>`
+    ).join('');
+    $('pickinfo').textContent = error ? 'Invalid FXD storage. Check your backup.' : !info ?
+      'Save a snapshot in FXD Bias first.' :
+      `${shortlist.length ? '' : 'No qualifying pairs · '}${info.at.replace('T',' ')} PH · ${info.feed} · gap ≥ ${info.gap}`;
   }
 
   function matrixContext() {
-    if (!matrix) return null;
-    const hit = tf => matrix.byTF[tf].find(x => x.symbol === prefs.symbol) || null;
-    if (matrix.fxd) return { FINAL: hit('FINAL'), snapshot: matrix.info };
-    return { D1: hit('D1'), H4: hit('H4'), H1: hit('H1') };
+    const FINAL = matrix.shortlist.find(x => x.symbol === prefs.symbol) || null;
+    return {FINAL, snapshot: matrix.info};
   }
 
   /* ---------- evaluation ---------- */
@@ -419,26 +390,15 @@ function mount(root) {
       gate('aggregate', planned > 2 + 1e-9 ? 'WARN' : 'PASS', 'Combined planned exposure',
         pct(planned) + ' including pending orders and this setup. Reference budget 2%.');
 
-    // Keep FXD and legacy shortlist semantics separate.
     const ctx = matrixContext();
-    if (matrix?.fxd) {
-      const hit = ctx.FINAL;
-      if (!matrix.info) gate('fxd', 'WAIT', 'FXD FINAL', 'Save a complete snapshot first.');
-      else if (!hit) gate('fxd', 'FAIL', 'FXD FINAL', 'Pair is absent from the saved FINAL list.');
-      else if (hit.direction !== prefs.direction)
-        gate('fxd', 'FAIL', 'FXD FINAL', 'Opposite direction to the saved FINAL bias.');
-      else if (Date.now() - matrix.stamp >= 3600000)
-        gate('fxd', 'WARN', 'FXD FINAL', 'Snapshot is at least one hour old. Recheck the bias.');
-      else gate('fxd', 'PASS', 'FXD FINAL', `Matches the saved direction, gap ${hit.gap}.`);
-    } else if (ctx) {
-      const d1 = ctx.D1;
-      if (!d1) gate('matrix', 'WARN', 'D1 matrix bias', 'Pair is not on the D1 shortlist.');
-      else if (d1.direction !== prefs.direction)
-        gate('matrix', 'FAIL', 'D1 matrix bias', `Against D1: matrix says ${d1.direction === 'LONG' ? 'Long' : 'Short'} (gap ${d1.gap}).`);
-      else if (d1.complete === false || !(Date.now() - Date.parse(matrix.updatedAt.D1) <= 24 * 3600e3))
-        gate('matrix', 'WARN', 'D1 matrix bias', `Direction matches (gap ${d1.gap}), but D1 data is partial or over 24h old.`);
-      else gate('matrix', 'PASS', 'D1 matrix bias', `Matches D1, gap ${d1.gap}.`);
-    }
+    const hit = ctx.FINAL;
+    if (!matrix.info) gate('fxd', 'WAIT', 'FXD FINAL', 'Save a complete snapshot first.');
+    else if (!hit) gate('fxd', 'FAIL', 'FXD FINAL', 'Pair is absent from the saved FINAL list.');
+    else if (hit.direction !== prefs.direction)
+      gate('fxd', 'FAIL', 'FXD FINAL', 'Opposite direction to the saved FINAL bias.');
+    else if (Date.now() - matrix.stamp >= 3600000)
+      gate('fxd', 'WARN', 'FXD FINAL', 'Snapshot is at least one hour old. Recheck the bias.');
+    else gate('fxd', 'PASS', 'FXD FINAL', `Matches the saved direction, gap ${hit.gap}.`);
 
     // 8. Rollover
     if (clock.spreadSpike) gate('time', 'WARN', 'Rollover window', 'Spread spike window. Avoid new entries.');
@@ -503,7 +463,7 @@ function mount(root) {
 
   function renderExposure(e) {
     const cap = prefs.cap, list = Config.CURRENCIES.slice();
-    if (prefs.includeCHF || e.base.CHF.long || e.base.CHF.short) list.push('CHF');
+    if (prefs.symbol.includes('CHF') || e.base.CHF.long || e.base.CHF.short) list.push('CHF');
     const added = (c, side) => e.legs.some(l => l.ccy === c && l.side === side) ? e.add : 0;
     const scale = Math.max(cap * 1.5, ...list.flatMap(c => ['long', 'short'].map(s => e.base[c][s] + added(c, s))));
     const breaches = [];
@@ -594,12 +554,11 @@ function mount(root) {
       prefs.rateAt[quote] = Date.now();
     } else if (el.dataset.k) {
       const k = el.dataset.k;
-      prefs[k] = el.type === 'checkbox' ? el.checked : el.value;
-      if (k === 'includeCHF') {
-        if (!prefs.includeCHF && Config.CHF_PAIRS.includes(prefs.symbol)) { prefs.symbol = 'EURUSD'; prefs.loggedId = null; }
+      prefs[k] = el.value;
+      if (k === 'symbol') {
+        prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
         fillForm();
       }
-      if (k === 'symbol') fillRate();
       if (k === 'symbol' || k === 'riskPct') prefs.loggedId = null;
     } else return;
     say(''); savePrefs(); renderResults();
@@ -610,13 +569,7 @@ function mount(root) {
   root.addEventListener('change', e => {
     const el = e.target;
     if (el.dataset.role === 'pick' && el.value) {
-      const [tf, i] = el.value.split(':'), x = matrix.byTF[tf][+i];
-      prefs.symbol = x.symbol; prefs.direction = x.direction; prefs.loggedId = null;
-      if (Config.CHF_PAIRS.includes(x.symbol)) prefs.includeCHF = true;
-      // SL, TP and ADR are pair-specific
-      prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
-      el.value = '';
-      say(''); fillForm(); savePrefs(); renderResults();
+      pickFXD(el.value);
     } else if (el.dataset.role === 'cap') {
       const c = Number(el.value);
       prefs.cap = c > 0 ? Math.min(c, Config.CAP_MAX) : Config.CAP_DEFAULT;
@@ -665,10 +618,14 @@ function mount(root) {
     previousHour = hour;
   };
   function pickFXD(symbol) {
-    const i = matrix?.byTF.FINAL?.findIndex(row => row.symbol === symbol);
-    if (!(i >= 0)) return;
-    $('pick').value = 'FINAL:' + i;
-    $('pick').dispatchEvent(new Event('change', {bubbles: true}));
+    const row = matrix.shortlist.find(x => x.symbol === symbol);
+    if (!row) return;
+    prefs.symbol = row.symbol;
+    prefs.direction = row.direction;
+    prefs.loggedId = null;
+    prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
+    $('pick').value = '';
+    say(''); fillForm(); savePrefs(); renderResults();
   }
 
   fillForm(); fillPick(); renderTrades(); renderClock(); renderResults();

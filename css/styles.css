@@ -6,9 +6,7 @@
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .shell-header{position:sticky;top:0;z-index:20;background:rgba(15,23,42,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
 .shell-inner{max-width:1100px;margin:0 auto;padding:10px 12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
-.shell-brand{display:flex;align-items:center;gap:10px}
-.shell-brand h1{font-size:16px;margin:0;letter-spacing:.2px}
-.shell-brand small{color:var(--muted);font-size:11px;display:block}
+.shell-brand{font-size:16px;margin:0;letter-spacing:.2px}
 .shell-nav{display:flex;gap:6px;flex-wrap:wrap}
 .shell-nav button{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit;font-weight:700;font-size:13px}
 .shell-nav button:hover{border-color:var(--accent)}
@@ -21,53 +19,6 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 .shell-toast{max-width:1100px;margin:8px auto 0;padding:0 12px;font-size:12px;color:var(--accent)}
 .shell-toast:empty{display:none}
 
-/* === MATRIX === */
-/* Everything below is scoped to #wfx-matrix so it can be merged into a dashboard */
-#wfx-matrix{max-width:1100px;margin:0 auto;padding:12px}
-#wfx-matrix *{box-sizing:border-box}
-#wfx-matrix h1{font-size:19px;margin:0}
-#wfx-matrix h2{font-size:15px;margin:0 0 10px}
-#wfx-matrix .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;margin-top:12px}
-#wfx-matrix .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-#wfx-matrix .between{justify-content:space-between}
-#wfx-matrix .muted{color:var(--muted);font-size:12px}
-#wfx-matrix button,#wfx-matrix .btn{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit}
-#wfx-matrix button:hover,#wfx-matrix .btn:hover{border-color:var(--accent)}
-#wfx-matrix button:focus-visible,#wfx-matrix .btn:focus-within{outline:2px solid var(--accent);outline-offset:1px}
-#wfx-matrix button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:700}
-#wfx-matrix .tabs button{min-width:76px;font-weight:700}
-#wfx-matrix .tabs button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
-#wfx-matrix textarea,#wfx-matrix input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit}
-#wfx-matrix textarea{width:100%;min-height:90px;resize:vertical;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
-#wfx-matrix input[type=number]{width:90px}
-#wfx-matrix input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;vertical-align:-3px}
-#wfx-matrix .pairs{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
-#wfx-matrix .pair{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:10px}
-#wfx-matrix .pair b{font-size:13px}
-#wfx-matrix .pair span{font-size:12px;color:var(--muted);white-space:nowrap}
-#wfx-matrix .pair.bull{border-color:var(--win);background:rgba(34,197,94,.13)}
-#wfx-matrix .pair.bear{border-color:var(--loss);background:rgba(239,68,68,.13)}
-#wfx-matrix .pair.flat{border-color:var(--muted)}
-#wfx-matrix .pair.bull span{color:var(--win)}
-#wfx-matrix .pair.bear span{color:var(--loss)}
-#wfx-matrix .scroll{overflow-x:auto}
-#wfx-matrix table{width:100%;border-collapse:collapse;font-size:13px}
-#wfx-matrix th,#wfx-matrix td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
-#wfx-matrix th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase}
-#wfx-matrix th.on{color:var(--accent)}
-#wfx-matrix .pos{color:var(--win);font-weight:700}
-#wfx-matrix .neg{color:var(--loss);font-weight:700}
-#wfx-matrix .zero{color:var(--muted)}
-#wfx-matrix .badge{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700;margin-left:4px}
-#wfx-matrix .b-win{color:var(--win)}
-#wfx-matrix .b-loss{color:var(--loss)}
-#wfx-matrix .b-warn{color:var(--warn)}
-#wfx-matrix .b-accent{color:var(--accent)}
-#wfx-matrix .b-muted{color:var(--muted)}
-#wfx-matrix .note{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12px}
-#wfx-matrix .note:empty{display:none}
-#wfx-matrix details summary{cursor:pointer;color:var(--muted);margin-top:10px}
-
 /* === RISK === */
 #wfx-risk{max-width:900px;margin:0 auto;padding:12px}
 #wfx-risk *{box-sizing:border-box}
@@ -79,7 +30,6 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 #wfx-risk .muted{color:var(--muted);font-size:12px}
 #wfx-risk label.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 #wfx-risk input,#wfx-risk select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;width:100%;min-width:0}
-#wfx-risk input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);vertical-align:-3px}
 #wfx-risk button{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px 12px;cursor:pointer;font:inherit}
 #wfx-risk button:hover:not(:disabled){border-color:var(--accent)}
 #wfx-risk button:disabled{opacity:.45;cursor:default}
@@ -158,9 +108,9 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 #wfx-journal .checks label{display:flex;gap:8px;font-size:13px}
 #wfx-journal [hidden]{display:none !important}
 
-/* FXD · matrix workspace */
+/* FXD · bias workspace */
 #fxd{max-width:1100px;margin:auto;padding:16px 12px 0;--green:#5ce3b1;--red:#ff909e;--hint:#afc1d8}
-#fxd [hidden],#wfx-matrix[hidden]{display:none!important}
+#fxd [hidden]{display:none!important}
 #fxd h2,#fxd h3,#fxd p{margin:0}
 #fxd h2{font-size:22px;letter-spacing:-.6px}
 #fxd h3{font-size:16px}
@@ -171,22 +121,17 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 #fxd button,#fxd select{cursor:pointer;font-weight:600}
 #fxd button:hover:not(:disabled),#fxd select:hover{border-color:var(--accent)}
 #fxd :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#fxd button.primary,#fxd button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+#fxd button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg)}
 #fxd .link{background:transparent;border-color:transparent;color:var(--accent);padding:6px}
-#fxd .fx-bar,#fxd .fx-actions,#fxd .fx-switch{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#fxd .fx-bar,#fxd .fx-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #fxd .fx-bar{justify-content:space-between}
-#fxd .fx-switch{background:var(--card);padding:4px;border-radius:11px;gap:4px}
-#fxd .fx-switch button{background:transparent;border-color:transparent}
-#fxd .fx-switch button[aria-pressed=true]{background:#18415b;color:#85ddff;border-color:#286480}
 #fxd .fx-heading{margin:20px 0 14px}
 #fxd .fx-heading select{margin-left:6px;font-size:16px}
+#fxd .fx-grid.editing{grid-template-columns:minmax(0,1fr)}
 #fxd .fx-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
 #fxd .fx-card{background:var(--card);border:1px solid var(--border);border-radius:14px;min-width:0;padding:18px}
-#fxd .fx-actions,#fxd>.fx-card,#fxd #fx-mainView>.fx-card{margin-top:14px}
-#fxd .fx-examples,#fxd #fx-filter{margin-top:16px;padding-top:14px;border-top:1px solid #405067}
-#fxd .fx-examples{justify-content:flex-start;font-size:12px}
-#fxd .fx-examples span{margin-right:auto}
-#fxd .fx-examples button{padding:6px 9px}
+#fxd .fx-actions,#fxd #fx-mainView>.fx-card{margin-top:14px}
+#fxd #fx-filter{margin-top:16px;padding-top:14px;border-top:1px solid #405067}
 #fxd .fx-meta,#fxd #fx-final{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:10px;margin:14px 0}
 #fxd #fx-final{grid-template-columns:repeat(auto-fit,minmax(92px,1fr))}
 #fxd #fx-editor label{display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -206,26 +151,22 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 #fxd thead th{color:var(--hint);font-size:11px;letter-spacing:.5px}
 #fxd .pill{display:inline-block;min-width:37px;text-align:center;background:#101c30;border-radius:6px;padding:3px}
 #fxd .fx-pair{width:100%;display:grid;grid-template-columns:1fr 50px 50px;text-align:right;align-items:center;padding:10px 12px;gap:4px}
+#fxd .fx-pair.no-tf{grid-template-columns:1fr 50px}
 #fxd .fx-pair>:first-child{text-align:left}
 #fxd button.fx-pair{margin-bottom:5px;color:inherit;border-color:var(--border);font-variant-numeric:tabular-nums}
-#fxd button.fx-pair:disabled{cursor:default;opacity:1}
 #fxd #fx-review:not(:empty){white-space:pre-line;color:#cedbea;font-size:13px;line-height:1.8;margin-top:16px;overflow-wrap:anywhere}
 #fxd #fx-excluded .fx-bar{padding:7px 0;border-bottom:1px solid var(--border);font-size:13px}
 @media(max-width:740px){
   .shell-header{position:static}
-  .shell-brand small{display:none}
   .shell-nav{order:3;width:100%;gap:4px}
   .shell-nav button{font-size:12px;flex:1 0 auto;padding:9px 4px}
   .shell-actions button,.shell-actions label.btn{padding:7px}
   #fxd .fx-grid{grid-template-columns:minmax(0,1fr)}
   #fxd .fx-card{padding:13px}
   #fxd .fx-heading{margin:12px 0}
-  #fxd .fx-switch{flex:1 0 100%}
-  #fxd .fx-switch button{flex:1;font-size:13px;padding:7px}
   #fxd .fx-meta{grid-template-columns:1fr}
   #fxd #fx-final{grid-template-columns:repeat(3,minmax(0,1fr))}
   #fxd #fx-editor select{padding:6px}
   #fxd table{font-size:13px}
-  #fxd .fx-examples{gap:5px}
   #fxd h2{font-size:19px}
 }

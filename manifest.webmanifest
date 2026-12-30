@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Fxd System",
-  "short_name": "Fxd",
-  "description": "Manual FX workflow: Bias Matrix, Risk Guard, Journal & Audit",
+  "name": "FXD System",
+  "short_name": "FXD",
+  "description": "Manual FX workflow: FXD Bias, Risk Guard, Journal",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -148,7 +148,8 @@
       Number.isInteger(state.gap) && state.gap >= 5 && state.gap <= 12, 'Invalid FXD settings.');
     if (state.current !== null) evaluate(state.current, state.gap);
     if (state.previous !== null) evaluate(state.previous, state.gap);
-    return state;
+    // Older backups may have the retired mode selected. Keep their FXD snapshots.
+    return state.source === "legacy" ? {...state, source:"fxd"} : state;
   }
 
   function load() {
