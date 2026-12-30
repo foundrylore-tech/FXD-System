@@ -37,7 +37,8 @@
 
 <main class="shell-main">
   <section class="shell-panel" data-shell-panel="matrix">
-    <div id="wfx-matrix"></div>
+    <div id="fxd"></div>
+    <div id="wfx-matrix" hidden></div>
   </section>
   <section class="shell-panel" data-shell-panel="risk" hidden>
     <div id="wfx-risk"></div>
@@ -50,6 +51,8 @@
 <script>
 window.__WAGFX_SHELL__ = true;
 </script>
+<script src="js/fxd.js"></script>
+<script src="js/fxd-ui.js"></script>
 <script src="js/matrix.js"></script>
 <script src="js/risk.js"></script>
 <script src="js/journal.js"></script>
@@ -58,6 +61,7 @@ window.__WAGFX_SHELL__ = true;
   'use strict';
 
   const SUITE_KEYS = [
+    FXD.key,
     'wagfx_matrix_v1',
     'wagfx_exposure_v1',
     'wagfx_journal_v1',
@@ -72,6 +76,12 @@ window.__WAGFX_SHELL__ = true;
     risk: window.WagFXRisk.mount(document.getElementById('wfx-risk')),
     journal: window.WagFXJournal.mount(document.getElementById('wfx-journal'))
   };
+
+  const fxd = FXD.mount(document.getElementById('fxd'), document.getElementById('wfx-matrix'), symbol => {
+    showTab('risk');
+    instances.risk.pickFXD(symbol);
+    window.scrollTo(0, 0);
+  });
 
   const toastEl = document.getElementById('shell-toast');
   let toastTimer = null;
@@ -91,6 +101,7 @@ window.__WAGFX_SHELL__ = true;
     });
     try { localStorage.setItem(TAB_KEY, name); } catch (e) {}
     if (history.replaceState) history.replaceState(null, '', '#' + name);
+    if (name === 'matrix') fxd.refresh();
     if (instances[name] && typeof instances[name].refresh === 'function') {
       instances[name].refresh();
     }
@@ -135,6 +146,7 @@ window.__WAGFX_SHELL__ = true;
       if (!parsed || parsed.app !== 'fxd-system-suite' || !parsed.storage || typeof parsed.storage !== 'object') {
         throw new Error('Invalid full backup format');
       }
+      if (Object.hasOwn(parsed.storage, FXD.key)) FXD.validate(parsed.storage[FXD.key]);
       let count = 0;
       SUITE_KEYS.forEach(k => {
         if (Object.prototype.hasOwnProperty.call(parsed.storage, k)) {
@@ -142,6 +154,7 @@ window.__WAGFX_SHELL__ = true;
           count++;
         }
       });
+      fxd.refresh();
       Object.values(instances).forEach(inst => inst && inst.refresh && inst.refresh());
       toast(`Restored ${count} module store(s) from ${file.name}.`);
     }).catch(() => {

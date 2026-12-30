@@ -57,7 +57,8 @@ const Calc = {
     if (tp < 100) return { req: 2, range: '50–99p' };
     if (tp < 200) return { req: 3, range: '100–199p' };
     if (tp < 300) return { req: 4, range: '200–299p' };
-    return { req: 4, range: '300p+', beyond: true };
+    if (tp < 400) return { req: 5, range: '300–399p' };
+    return { beyond: true };
   },
 
   ratios(sl, tp, friction) {
@@ -162,6 +163,18 @@ const Store = {
   },
 
   matrix() {
+    if (global.FXD) {
+      try {
+        const {source, gap, current} = global.FXD.load();
+        if (source === 'fxd') {
+          const data = current && global.FXD.evaluate(current, gap);
+          return {fxd: true, byTF: {FINAL: data?.shortlist || []}, stamp: data?.stamp,
+            info: current && {at: current.at, feed: current.feed, format: current.format, gap}};
+        }
+      } catch {
+        return {fxd: true, byTF: {FINAL: []}, error: true};
+      }
+    }
     const d = Store.read(Config.KEYS.matrix).data;
     if (!d || typeof d !== 'object') return null;
     const byTF = d.shortlistByTF || { D1: d.shortlist || [] };
@@ -301,7 +314,7 @@ function mount(root) {
   }
 
   function fillPick() {
-    const tfs = matrix ? ['D1', 'H4', 'H1'].filter(tf => matrix.byTF[tf].length) : [];
+    const tfs = matrix ? Object.keys(matrix.byTF).filter(tf => matrix.byTF[tf].length) : [];
     $('pickcard').style.display = matrix ? '' : 'none';
     if (!matrix) return;
     $('pick').disabled = !tfs.length;
@@ -309,6 +322,13 @@ function mount(root) {
       tfs.map(tf => `<optgroup label="${tf} shortlist">` + matrix.byTF[tf].map((x, i) =>
         `<option value="${tf}:${i}">${Calc.label(x.symbol)} · ${x.direction === 'LONG' ? 'Long' : 'Short'} · gap ${x.gap}${x.complete === false ? ' · partial' : ''}</option>`
       ).join('') + '</optgroup>').join('');
+    if (matrix.fxd) {
+      const info = matrix.info;
+      $('pickinfo').textContent = matrix.error ? 'Invalid FXD storage. Check your backup.' : !info ?
+        'Save an FXD snapshot in Bias Matrix first.' :
+        `FXD FINAL · ${info.at.replace('T',' ')} PH · ${info.feed} · gap ≥ ${info.gap}`;
+      return;
+    }
     const at = Date.parse(matrix.updatedAt.D1);
     const hours = (Date.now() - at) / 3600e3;
     $('pickinfo').innerHTML = !at ? '<span class="c-warn">No D1 data in the matrix yet.</span>'
@@ -319,6 +339,7 @@ function mount(root) {
   function matrixContext() {
     if (!matrix) return null;
     const hit = tf => matrix.byTF[tf].find(x => x.symbol === prefs.symbol) || null;
+    if (matrix.fxd) return { FINAL: hit('FINAL'), snapshot: matrix.info };
     return { D1: hit('D1'), H4: hit('H4'), H1: hit('H1') };
   }
 
@@ -360,10 +381,10 @@ function mount(root) {
     const br = v.tp > 0 ? Calc.bracket(v.tp) : null;
     if (!rr) gate('rr', 'WAIT', 'R:R bracket', 'Enter SL, TP and friction.');
     else if (!br) gate('rr', 'FAIL', 'R:R bracket', 'No bracket below 50 pips.');
+    else if (br.beyond)
+      gate('rr', 'WARN', 'R:R bracket', 'No verified bracket at 400 pips or more. Review manually.');
     else if (rr.nominal + 1e-9 < br.req)
       gate('rr', 'FAIL', 'R:R bracket', `${br.range} needs at least 1:${br.req}; this is 1:${fmt(rr.nominal)}. SL must be ${+(Math.floor(v.tp / br.req * 10) / 10)}p or less, only if structure allows.`);
-    else if (br.beyond)
-      gate('rr', 'WARN', 'R:R bracket', `TP is beyond the defined brackets (up to 299p). 1:4 minimum is met.`);
     else gate('rr', 'PASS', 'R:R bracket', `1:${fmt(rr.nominal)} meets 1:${br.req} for ${br.range}.`);
 
     // 5. ADR
@@ -392,9 +413,24 @@ function mount(root) {
       (logged ? '' : `Room for this trade: ${pct(fits)}.`));
     else gate('corr', 'PASS', 'Currency exposure', logged ? 'Within cap (this setup is already logged).' : 'Within cap.');
 
-    // 7. Matrix direction (only when Module 1 data exists)
+    // Count each pending/open ticket once, separately from per-currency exposure.
+    const planned = store.list.reduce((n, t) => n + (t.status === 'Positive-SL-Risk-Free' ? 0 : t.riskPct), add);
+    if (store.readable && v.riskPct > 0)
+      gate('aggregate', planned > 2 + 1e-9 ? 'WARN' : 'PASS', 'Combined planned exposure',
+        pct(planned) + ' including pending orders and this setup. Reference budget 2%.');
+
+    // Keep FXD and legacy shortlist semantics separate.
     const ctx = matrixContext();
-    if (ctx) {
+    if (matrix?.fxd) {
+      const hit = ctx.FINAL;
+      if (!matrix.info) gate('fxd', 'WAIT', 'FXD FINAL', 'Save a complete snapshot first.');
+      else if (!hit) gate('fxd', 'FAIL', 'FXD FINAL', 'Pair is absent from the saved FINAL list.');
+      else if (hit.direction !== prefs.direction)
+        gate('fxd', 'FAIL', 'FXD FINAL', 'Opposite direction to the saved FINAL bias.');
+      else if (Date.now() - matrix.stamp >= 3600000)
+        gate('fxd', 'WARN', 'FXD FINAL', 'Snapshot is at least one hour old. Recheck the bias.');
+      else gate('fxd', 'PASS', 'FXD FINAL', `Matches the saved direction, gap ${hit.gap}.`);
+    } else if (ctx) {
       const d1 = ctx.D1;
       if (!d1) gate('matrix', 'WARN', 'D1 matrix bias', 'Pair is not on the D1 shortlist.');
       else if (d1.direction !== prefs.direction)
@@ -621,11 +657,23 @@ function mount(root) {
   global.addEventListener('storage', refresh);
   global.addEventListener('wagfx:matrix-updated', refresh);
 
-  const tick = () => { clock = Clock.state(new Date()); if (renderClock()) renderResults(); };
+  let previousHour = Math.floor(Date.now() / 3600000);
+  const tick = () => {
+    clock = Clock.state(new Date());
+    const hour = Math.floor(Date.now() / 3600000);
+    if (renderClock() || previousHour !== hour) renderResults();
+    previousHour = hour;
+  };
+  function pickFXD(symbol) {
+    const i = matrix?.byTF.FINAL?.findIndex(row => row.symbol === symbol);
+    if (!(i >= 0)) return;
+    $('pick').value = 'FINAL:' + i;
+    $('pick').dispatchEvent(new Event('change', {bubbles: true}));
+  }
 
   fillForm(); fillPick(); renderTrades(); renderClock(); renderResults();
   const timer = setInterval(tick, 1000);
-  return { refresh, destroy: () => clearInterval(timer), evaluate: () => current };
+  return { refresh, pickFXD, destroy: () => clearInterval(timer), evaluate: () => current };
 }
 
 /* ================= 6. PUBLIC API ================= */

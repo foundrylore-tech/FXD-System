@@ -10,7 +10,7 @@ const Config = {
           'GBPJPY GBPAUD GBPCAD GBPNZD AUDJPY AUDCAD AUDNZD NZDJPY NZDCAD CADJPY ' +
           'USDCHF EURCHF GBPCHF AUDCHF NZDCHF CADCHF CHFJPY').split(' '),
   VIOLATIONS: ['TP below 50p', 'R:R below bracket', 'Over-cap correlation', 'Moved SL against plan',
-    'Risk above limit', 'Against D1 bias', 'No structural SL', 'Traded in rollover window', 'Skipped 9-point gate'],
+    'Risk above limit', 'Against D1 bias', 'Outside FXD bias', 'No structural SL', 'Traded in rollover window', 'Skipped 9-point gate'],
   GATE: { minTrades: 100, minExpectancy: 0.15, ddWarn: 15, ddFail: 20 },
   DEFAULT_COST_PIPS: 2,
   SESSIONS: [
@@ -37,11 +37,11 @@ const Config = {
       'Prune pending orders that no longer qualify',
       'Manage open trades: HOLD if D1 and H1–H4 agree',
       'Manage open trades: POSITIVE SL if H1–H4 bias fades but D1 is intact',
-      'Manage open trades: MANUAL CUT if D1 flips'] },
+      'Review open positions if the saved direction changes'] },
     gate: { title: '9-Point Pre-Trade Execution Gate', reset: 'day', items: [
       'Outside the rollover window; no Tier-1 news about to hit these currencies',
-      'D1 matrix: Strong vs Weak, gap ≥ 5',
-      'H4 / H1 do not contradict the D1 direction',
+      'Check FXD FINAL or legacy D1 shortlist and minimum gap',
+      'Review H4 / H1 and the snapshot time',
       'Entry is at a marked level (PWH/PWL, PMH/PML or D1 flip zone)',
       'Structural SL is defined before entry',
       'TP ≥ 50 pips and R:R meets its bracket',
@@ -117,7 +117,7 @@ const Trade = {
   normalize(raw, i) {
     const symbol = String(raw.symbol || raw.pair || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 6);
     const direction = String(raw.direction || '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
-    const d1 = raw.matrix && raw.matrix.D1;
+    const bias = raw.matrix && (raw.matrix.FINAL || raw.matrix.D1);
     return {
       id: String(raw.id || 'idx' + i).replace(/[^\w-]/g, ''),
       date: /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : (raw.createdAt ? Clock.phDate(raw.createdAt) : ''),
@@ -125,7 +125,7 @@ const Trade = {
       symbol, direction,
       mode: Config.MODES.includes(raw.mode) ? raw.mode : '',
       horizon: Config.HORIZONS.includes(raw.horizon) ? raw.horizon : 'Intraday',
-      gapScore: num(raw.gapScore !== undefined ? raw.gapScore : d1 && d1.gap),
+      gapScore: num(raw.gapScore !== undefined ? raw.gapScore : bias && bias.gap),
       entry: num(raw.entry), sl: num(raw.sl), tp: num(raw.tp), exit: num(raw.exit),
       dollarRisk: num(raw.dollarRisk), pnl: num(raw.pnl), manualR: num(raw.manualR), storedR: num(raw.r),
       slippagePips: num(raw.slippagePips), spreadPips: num(raw.spreadPips),
@@ -170,6 +170,7 @@ const Trade = {
     if (tp !== null && tp < 50 - 1e-6) out.push('TP below 50p');
     if (failed('rr') && !(tp !== null && tp < 50)) out.push('R:R below bracket');
     if (failed('corr')) out.push('Over-cap correlation');
+    if (failed('fxd')) out.push('Outside FXD bias');
     if (failed('matrix')) out.push('Against D1 bias');
     if (t.riskPct > 2) out.push('Risk above limit');
     return out;
