@@ -15,9 +15,9 @@ test('One manual overlay exposes the full shortlist without trade planning filte
   assert.ok(pine.includes('minGap=input.int(5,'));
   assert.ok(pine.includes('chartGap=basketOK?f_gap(baseScore,quoteScore):0'));
   assert.match(pine,/^basketOK=chartOK and allowed and clockOK and continuous and miss==0$/m);
-  assert.match(pine,/^ready=basketOK and sameFeed and px>0$/m);
-  assert.match(pine,/^showP=.*and basketOK$/m);
-  assert.match(pine,/^drawOK=.*sameFeed.*chartCt==ct$/m);
+  assert.match(pine,/^ready=visualOK and sameFeed$/m);
+  assert.match(pine,/^showP=.*and showBias$/m);
+  assert.match(pine,/^drawOK=chartOK and allowed and clockOK$/m);
   assert.match(pine,/^fresh=ready and barstate.isrealtime and not live and not stale/m);
   const pairs=[...pine.matchAll(/=f_pair\("([A-Z]+)",v(\w+),v(\w+),t(\w+),t(\w+)\)/g)];
   assert.deepEqual(pairs.map(m=>m[1]),FXD.pairs);
@@ -47,7 +47,7 @@ test('Only levels on the pullback side are highlighted and the zone is optional'
   assert.match(pine,/^px=chartCt==stamp\?px0:chartPrev\?px1:float\(na\)$/m);
   assert.match(pine,/^widthPips=input.float\(0,/m);
   assert.match(pine,/pip=syminfo.currency=="JPY"\?0.01:0.0001/);
-  assert.match(pine,/pull=enabled and ready and not stale and \(\(chartGap>0 and v<px\) or \(chartGap<0 and v>px\)\)/);
+  assert.match(pine,/pull=enabled and visualOK and not stale and \(\(chartGap>0 and v<px\) or \(chartGap<0 and v>px\)\)/);
   assert.match(pine,/pad=pull and radius>0\?radius:float\(na\)/);
   assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\),box.set_rightbottom\(zone,bar_index\+3,y-pad\)/);
 });
@@ -169,5 +169,55 @@ test('Every chart pair reads its own basket scores across all FINAL values and t
       const hit=scores.shortlist.find(row=>row.symbol===pair);
       assert.equal(ctx.chartGap,hit?(hit.direction==='LONG'?hit.gap:-hit.gap):0,pair);
     }
+  }
+});
+
+// Exercise the overlay's display predicates independently of TradingView's data transport.
+function overlayState(overrides) {
+  const vm=require('node:vm');
+  const inputs={syminfo:{prefix:'FX',ticker:'GBPUSD'},broker:'OANDA',view:'Both',
+    allowed:true,chartOK:true,clockOK:true,continuous:true,miss:0,px:1.27,
+    stale:false,chartGap:-10,dh:1.28,wh:1.29,mh:1.30,onFlag:true,v:1.28,
+    na:v=>v==null,...overrides};
+  const lines=pine.split('\n');
+  const expressions=lines.filter(l=>/^(sameFeed|src|basketOK|visualOK|ready|noBias|showBias|levelsOK|status|showS|showP|drawOK)=/.test(l));
+  const level=lines.find(l=>l.startsWith('f_level('));
+  expressions.push(level.match(/,(enabled=.*?),paint=/)[1]);
+  vm.runInNewContext(expressions.join('\n').replaceAll(' and ',' && ').replaceAll(' or ',' || ').replaceAll('not ','!'),inputs);
+  return inputs;
+}
+
+test('Mixed-feed charts retain selected-broker levels and tint without unlocking alerts',()=>{
+  assert.ok(range.includes('request.security(src,tf,'));
+  for (const [ticker,chartGap] of [['GBPUSD',-10],['NZDCAD',-7],['EURCAD',-9]]) {
+    const s=overlayState({syminfo:{ticker,prefix:'FX'},chartGap});
+    assert.equal(s.src,'OANDA:'+ticker);
+    assert.equal(s.status,'OANDA');
+    assert.ok(s.showP && s.enabled && s.pull && !s.ready);
+  }
+  assert.ok(overlayState({broker:'FX'}).ready);
+  assert.equal(overlayState({mh:null}).levelsOK,false);
+  assert.ok(overlayState({mh:null}).enabled);
+  for (const patch of [{v:null},{clockOK:false},{allowed:false},{chartOK:false},{onFlag:false}])
+    assert.equal(overlayState(patch).enabled,false);
+  for (const patch of [{px:null},{stale:true},{miss:1}]) {
+    const s=overlayState(patch);
+    assert.ok(s.enabled && !s.pull);
+  }
+});
+
+test('NO BIAS hides both boards in every mode, retaining neutral levels and distinct WAIT state',()=>{
+  assert.match(pine,/table.cell\(board,1,0,noBias\?"NO BIAS":status,tooltip=noBias\?skipText/);
+  assert.equal(pine.match(/^table.cell\(board,\d,\d,noBias\?"":.*bgcolor=noBias\?clearBg:/gm).length,3);
+  assert.match(pine,/^f_col.*showP\?.*bgcolor=showP\?bg:clearBg/m);
+  for (const view of ['Both','Scores','Pairs','Chart only']) {
+    const s=overlayState({chartGap:0,view});
+    assert.ok(s.noBias && !s.showP && !s.showS && s.enabled && !s.pull);
+    const sync=overlayState({chartGap:0,view,miss:1});
+    assert.ok(!sync.noBias && !sync.showP && !sync.showS && sync.status==='WAIT');
+    const active=overlayState({chartGap:6,view,v:1.26});
+    assert.ok(active.pull && !active.noBias);
+    assert.equal(active.showP,['Both','Pairs'].includes(view));
+    assert.equal(active.showS,['Both','Scores'].includes(view));
   }
 });
