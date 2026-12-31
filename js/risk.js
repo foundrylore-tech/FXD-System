@@ -23,7 +23,6 @@ const Config = {
   },
   TP_FLOOR: 50,
   ADR_WARN: 70,
-  ADR_FAIL: 80,
   CAP_DEFAULT: 1.5,
   CAP_MAX: 2.0,
   STATUSES: ['Pending', 'Open', 'Positive-SL-Risk-Free']
@@ -48,8 +47,10 @@ const Calc = {
     if (!(balance > 0 && riskPct > 0 && slPips > 0 && pipValue > 0)) return null;
     const dollarRisk = balance * riskPct / 100;
     const exact = dollarRisk / (slPips * pipValue);
-    const rounded = Math.floor(exact * 100 + 1e-9) / 100;   // always down, never over-risk
-    return { dollarRisk, exact, rounded, micro: Math.round(rounded * 100) };
+    // One micro lot per complete $1,000. Apply the ceiling before any UI or journal handoff.
+    const maxMicro = Math.floor(balance / 1000);
+    const micro = Math.min(maxMicro, Math.floor(exact * 100 + 1e-9));
+    return { dollarRisk, exact, cap: maxMicro / 100, rounded: micro / 100, micro };
   },
 
   bracket(tp) {
@@ -241,6 +242,7 @@ function mount(root) {
 
     <section class="card">
       <h2>Position size</h2>
+      <div class="muted">Includes spread and slippage. Maximum 0.01 lot per full $1,000 of balance.</div>
       <div class="stats" data-role="stats"></div>
     </section>
 
@@ -267,6 +269,7 @@ function mount(root) {
 
     <section class="card">
       <h2>Active and pending trades</h2>
+      <div class="muted" data-role="tracked"></div>
       <div data-role="trades"></div>
     </section>`;
 
@@ -349,13 +352,9 @@ function mount(root) {
     };
     const pip = Calc.pipValue(prefs.symbol, prefs.rates);
     const plan = prefs.plan && checkedPlan(prefs.plan);
-    const sizeStop = prefs.plan ? v.sl + v.friction : v.sl;
+    const sizeStop = v.sl > 0 && v.friction >= 0 ? v.sl + v.friction : NaN;
     const lot = [v.balance,v.riskPct,sizeStop,pip.value].every(Number.isFinite)
       ? Calc.lots(v.balance, v.riskPct, sizeStop, pip.value) : null;
-    if (lot && prefs.plan) {
-      lot.rounded = Math.min(lot.rounded, Math.floor(v.balance / 1000) / 100);
-      lot.micro = Math.round(lot.rounded * 100);
-    }
     const rr = Calc.ratios(v.sl, v.tp, v.friction);
     const adr = Calc.adr(v.adr, v.traveled, v.tp);
     const gates = [];
@@ -375,10 +374,9 @@ function mount(root) {
     else gate('risk', 'PASS', 'Risk per trade', pct(v.riskPct));
 
     // 2. Lot size
-    if (!lot) gate('lot', 'WAIT', 'Lot size', pip.value === null ? `Enter the ${pip.conv.pair} rate.` : 'Enter balance, risk % and SL.');
+    if (!lot) gate('lot', 'WAIT', 'Lot size', pip.value === null ? `Enter the ${pip.conv.pair} rate.` : 'Enter balance, risk %, SL and non-negative friction.');
     else if (lot.rounded < 0.01) {
-      const minPct = 0.01 * sizeStop * pip.value / v.balance * 100;
-      gate('lot', 'FAIL', 'Lot size', prefs.plan ? 'Risk or planner cap allows less than 0.01 lot.' : `Below 0.01 lot. The minimum lot would risk ${pct(minPct)}. Skip, or use a tighter structural SL.`);
+      gate('lot', 'FAIL', 'Lot size', lot.cap === 0 ? 'Below $1,000 the balance cap allows no micro lot.' : 'Risk budget allows less than 0.01 lot. Skip this setup.');
     } else if (pip.odd) gate('lot', 'WARN', 'Lot size', `Check the ${pip.conv.pair} rate: ${pip.rate} looks unusual.`);
     else if (pip.conv && Date.now() - prefs.rateAt[prefs.symbol.slice(3)] > 24 * 3600e3)
       gate('lot', 'WARN', 'Lot size', `The ${pip.conv.pair} rate is over 24h old. Re-enter it.`);
@@ -402,10 +400,9 @@ function mount(root) {
     // 5. ADR
     if (!adr) gate('adr', 'WAIT', 'ADR feasibility', 'Enter ADR, pips traveled and TP.');
     else {
-      const exhausted = 'Exhausted intraday ADR — classify as Multi-Day Swing or skip.';
       const usage = adr.remaining > 0 ? `TP needs ${fmt(adr.pct, 0)}% of the ${fmt(adr.remaining, 0)}p remaining.` : 'No ADR remaining.';
-      if (adr.pct > Config.ADR_FAIL) gate('adr', 'FAIL', 'ADR feasibility', `${usage} ${exhausted}`);
-      else if (adr.pct > Config.ADR_WARN) gate('adr', 'WARN', 'ADR feasibility', `${usage} ${exhausted}`);
+      if (adr.pct > Config.ADR_WARN)
+        gate('adr', 'WARN', 'Intraday ADR', `${usage} Review the multi-day horizon and overnight costs or skip.`);
       else gate('adr', 'PASS', 'ADR feasibility', usage);
     }
 
@@ -484,10 +481,10 @@ function mount(root) {
 
     const stat = (label, value) => `<div class="stat"><small>${label}</small><b>${value}</b></div>`;
     $('stats').innerHTML = [
-      stat('Lots to trade (rounded down)', lot ? lot.rounded.toFixed(2) : '—'),
+      stat('Lots to trade (capped)', lot ? lot.rounded.toFixed(2) : '—'),
       stat('Micro lots (0.01)', lot ? lot.micro : '—'),
-      stat('Exact lots', lot ? lot.exact.toFixed(4) : '—'),
-      stat('Target $ risk', lot ? '$' + fmt(lot.dollarRisk) : '—'),
+      stat('Balance cap (lots)', lot ? lot.cap.toFixed(2) : '—'),
+      stat('Requested risk budget', lot ? '$' + fmt(lot.dollarRisk) : '—'),
       stat('Loss if SL hit, with friction', lot && v.friction >= 0 ? '$' + fmt(lot.rounded * (v.sl + v.friction) * pip.value) : '—'),
       stat('Nominal R:R', rr ? '1:' + fmt(rr.nominal) : '—'),
       stat('Net R:R after friction', rr ? '1:' + fmt(rr.net) : '—'),
@@ -501,7 +498,7 @@ function mount(root) {
       e.gates.map(g => `<div class="gate"><span class="badge ${tone[g.status]}">${g.status}</span>
         <div><b>${g.title}</b><div class="muted">${g.text}</div></div></div>`).join('');
 
-    root.querySelector('[data-act=journal]').disabled = !lot || !rr || (prefs.plan && (!e.plan || lot.rounded < 0.01)) || journaled === signature();
+    root.querySelector('[data-act=journal]').disabled = !lot || !rr || lot.rounded < 0.01 || (prefs.plan && !e.plan) || journaled === signature();
     root.querySelector('[data-act=add]').disabled = !(v.riskPct > 0) || e.logged || !store.readable || blocked(e);
     renderExposure(e);
   }
@@ -529,6 +526,11 @@ function mount(root) {
   }
 
   function renderTrades() {
+    const pending = store.list.filter(t => t.status === 'Pending');
+    const open = store.list.filter(t => t.status === 'Open');
+    const total = [...pending, ...open].reduce((sum, t) => sum + t.riskPct, 0);
+    $('tracked').textContent = store.readable
+      ? `${pending.length} pending · ${open.length} open at risk · ${pct(total)} reserved on this device` : '';
     if (!store.readable) {
       $('trades').innerHTML = '<div class="alert c-loss">Cannot read wagfx_exposure_v1. It was left untouched.</div>';
       return;
@@ -579,12 +581,12 @@ function mount(root) {
   function sendJournal() {
     clock = Clock.state(new Date());
     const e = evaluate();
-    if (!e.lot || !e.rr || (prefs.plan && (!e.plan || e.lot.rounded < 0.01))) return;
+    if (!e.lot || !e.rr || e.lot.rounded < 0.01 || (prefs.plan && !e.plan)) return;
     const quote = prefs.symbol.slice(3);
     const ok = Store.pushJournal({
       v: 1, id: newId(), createdAt: new Date().toISOString(), createdAtPHT: clock.time,
       symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction, orderType: prefs.orderType,
-      balance: e.v.balance, riskPct: e.v.riskPct, dollarRisk: e.plan ? e.lot.rounded * (e.v.sl + e.v.friction) * e.pip.value : e.lot.dollarRisk,
+      balance: e.v.balance, riskPct: e.v.riskPct, dollarRisk: e.lot.rounded * (e.v.sl + e.v.friction) * e.pip.value,
       slPips: e.v.sl, tpPips: e.v.tp, frictionPips: e.v.friction,
       pipValue: e.pip.value, conversionRate: prefs.rates[quote] || null,
       lotsExact: e.lot.exact, lots: e.lot.rounded,

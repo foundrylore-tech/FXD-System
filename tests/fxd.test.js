@@ -296,3 +296,16 @@ test('Risk Guard quick pick and handoff use FINAL even with an old mode preferen
     assert.equal(gate().status,'WAIT');
   } finally { risk.destroy(); }
 });
+
+test('Load the real script tags in HTML order before mounting all four tabs', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const read = file => fs.readFileSync(require.resolve('../' + file), 'utf8');
+  const ctx = vm.createContext({});
+  ctx.window = ctx;
+  for (const [, src, inline] of read('index.html').matchAll(/<script(?: src="([^"]+)")?>([^]*?)<\/script>/g)) {
+    if (inline.includes('SUITE_KEYS')) break;
+    vm.runInContext(src ? read(src) : inline, ctx, {filename: src || 'index.html'});
+  }
+  for (const name of ['FXD', 'FXDPlanner', 'WagFXRisk', 'WagFXJournal'])
+    assert.equal(typeof ctx[name].mount, 'function', name);
+});
