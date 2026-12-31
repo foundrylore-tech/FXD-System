@@ -197,6 +197,7 @@ function mount(root) {
   let journaled = '';
   let current = null;       // last evaluation
   let armed = null;
+  let failArmed = null;     // FAIL action waiting for a second tap
 
   const field = (k, label, extra = '') =>
     `<label class="field">${label}<input data-k="${k}" type="number" inputmode="decimal" min="0" step="any" ${extra}></label>`;
@@ -498,7 +499,7 @@ function mount(root) {
       e.gates.map(g => `<div class="gate"><span class="badge ${tone[g.status]}">${g.status}</span>
         <div><b>${g.title}</b><div class="muted">${g.text}</div></div></div>`).join('');
 
-    root.querySelector('[data-act=journal]').disabled = !lot || !rr || lot.rounded < 0.01 || (prefs.plan && !e.plan) || journaled === signature();
+    root.querySelector('[data-act=journal]').disabled = !lot || !rr || lot.rounded < 0.01 || (prefs.plan && (!e.plan || e.verdict === 'FAIL')) || journaled === signature();
     root.querySelector('[data-act=add]').disabled = !(v.riskPct > 0) || e.logged || !store.readable || blocked(e);
     renderExposure(e);
   }
@@ -552,10 +553,22 @@ function mount(root) {
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const signature = () => JSON.stringify([prefs.symbol, prefs.direction, prefs.orderType, prefs.balance,
     prefs.riskPct, prefs.sl, prefs.tp, prefs.friction, prefs.adr, prefs.traveled, prefs.rates[prefs.symbol.slice(3)],prefs.plan]);
-  const say = text => { $('msg').textContent = text; };
+  const say = text => { failArmed = null; $('msg').textContent = text; };
 
   function blocked(e) {
     return !!prefs.plan && (!e.plan || ['INCOMPLETE','FAIL'].includes(e.verdict));
+  }
+
+  /* FAIL stops a setup. Manual mode still lets a second tap record a ticket
+     that is already at the broker, so exposure and journal stay accurate. */
+  function passesFail(act, e) {
+    if (e.verdict !== 'FAIL') return true;
+    if (prefs.plan) return false;
+    const key = act + signature();
+    if (failArmed === key) return true;
+    say('FAIL: do not enter this trade. Tap again only to record one already placed at your broker.');
+    failArmed = key;
+    return false;
   }
 
   function addTrade() {
@@ -565,6 +578,7 @@ function mount(root) {
     if (!store.readable || !(num(prefs.riskPct) > 0) || e.logged || blocked(e)) {
       renderResults(); say('Review the current risk gates.'); return;
     }
+    if (!passesFail('add', e)) return;
     const trade = {
       ...(e.plan ? {plan:e.plan,lots:e.lot.rounded} : {}),
       id: newId(), symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction,
@@ -582,6 +596,7 @@ function mount(root) {
     clock = Clock.state(new Date());
     const e = evaluate();
     if (!e.lot || !e.rr || e.lot.rounded < 0.01 || (prefs.plan && !e.plan)) return;
+    if (!passesFail('journal', e)) return;
     const quote = prefs.symbol.slice(3);
     const ok = Store.pushJournal({
       v: 1, id: newId(), createdAt: new Date().toISOString(), createdAtPHT: clock.time,

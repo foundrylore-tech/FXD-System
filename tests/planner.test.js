@@ -206,6 +206,24 @@ test('Manual Risk Guard caps the journal and treats exhausted ADR as a warning',
   assert.equal(risk.evaluate().lot,null);
 });
 
+test('A FAIL setup needs a second tap before it is recorded', t => {
+  const {risk,change,act,values,controls} = setupGuard(t);
+  for (const [k,v] of Object.entries({balance:6000,riskPct:1,sl:40,tp:40,friction:2})) change(k,String(v));
+  assert.equal(risk.evaluate().verdict,'FAIL'); // TP is below the 50-pip floor.
+  const rows = key => JSON.parse(values.get(key) ?? '[]').length;
+  for (const [action,key] of [['add','wagfx_exposure_v1'],['journal','wagfx_journal_v1']]) {
+    act(action);
+    assert.equal(rows(key),0);
+    assert.match(controls.get('[data-role=msg]').textContent,/^FAIL/);
+    change('sl','30'); // Editing the setup cancels the armed confirmation.
+    act(action);
+    assert.equal(rows(key),0);
+    act(action);
+    assert.equal(rows(key),1);
+    change('sl','40');
+  }
+});
+
 test('Exposure counts saved tickets without including the unsaved draft', t => {
   const {risk,controls} = setupGuard(t);
   const tracked = () => controls.get('[data-role=tracked]').textContent;
