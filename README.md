@@ -125,6 +125,12 @@ These are historical test inputs only. The mobile script always draws the curren
 
 Daily references come from UOB FX Insights, EUR/USD tables for [20 September 2024](https://www.uobgroup.com/assets/web-resources/research/pdf/FXI_240920.pdf) and 20 January 2025 (FXI_250120, page 3). Weekly ranges come from Mizuho's [17 September 2024](https://www.mizuhobank.co.jp/forex/pdf/weekly/frx240917.pdf) and [20 January 2025](https://www.mizuhobank.co.jp/forex/pdf/weekly/frx250120.pdf) reports. These two known examples are calibration checks. Monthly levels have no benchmark in these samples.
 
+## Android APK
+
+Open **Actions → Build APK → Run workflow** on GitHub, then download `FXD-System-<run>.apk` from the finished run. The web app is bundled, so it works offline. Browser data does not carry over: use **Backup All** there, then **Restore All** in the app.
+
+Each run signs the APK with a new debug key, so Android will not install it over an older build. Use **Backup All** first, uninstall the old app, install the new one, then **Restore All**.
+
 ## Verification
 
 Run `node --test tests/*.test.js` with Node 22+. When updating the source, refresh the phone copy with `cp pinescript/fxd_bias_lines.pine pinescript/FXD-Bias-Lines.txt`.

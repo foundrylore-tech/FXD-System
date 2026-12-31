@@ -1,0 +1,6 @@
+.gradle/
+build/
+app/build/
+# Copied from the web app by the workflow
+app/src/main/assets/
+app/src/main/res/drawable-nodpi/
