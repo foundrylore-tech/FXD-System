@@ -58,8 +58,6 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 #wfx-risk .breach .fill{background:var(--loss)}
 #wfx-risk .breach .fill.new{background:repeating-linear-gradient(45deg,var(--loss) 0 4px,transparent 4px 7px)}
 #wfx-risk .capline{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
-#wfx-risk .trade{display:grid;grid-template-columns:1fr minmax(130px,180px) auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)}
-#wfx-risk .trade.free{opacity:.6}
 
 /* === JOURNAL === */
 #wfx-journal{max-width:1000px;margin:0 auto;padding:12px}
@@ -199,4 +197,40 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
   #wfx-risk .trade{grid-template-columns:minmax(0,1fr) minmax(90px,1fr) auto}
   #wfx-risk .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   #wfx-risk .field{min-width:0}
+}
+
+/* Risk Guard · exposure and broker log */
+#wfx-risk [data-role=setup]{scroll-margin-top:155px}
+#wfx-risk .book{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#wfx-risk .book-fields,#wfx-risk .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+#wfx-risk .book-fields :is(input,select,button){min-height:42px;font-size:15px}
+#wfx-risk .budget-head,#wfx-risk .ticket-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px}
+#wfx-risk .budget-head{margin:16px 0 7px;font-size:13px}
+#wfx-risk .meter{height:8px;background:var(--bg);border-radius:8px;overflow:hidden}
+#wfx-risk .meter div{background:var(--accent);height:100%}
+#wfx-risk .meter .limit{background:var(--warn)}
+#wfx-risk .metrics{margin:12px 0;align-items:stretch;gap:6px}
+#wfx-risk .metrics div{background:var(--bg);padding:9px 10px;border-radius:8px;color:#b9cde0;font-size:12px}
+#wfx-risk .metrics small{display:block;font-size:12px}
+#wfx-risk .metrics b{font-size:17px;color:var(--text);display:block}
+#wfx-risk .metrics div:first-child b{color:#7dd3fc}
+#wfx-risk .metrics div:nth-child(2) b{color:#fcd27c}
+#wfx-risk .book .muted{color:#b2c3d7}
+#wfx-risk .book p{margin:6px 0}
+#wfx-risk .book summary{padding:12px 0;font-weight:700;cursor:pointer;color:var(--accent)}
+#wfx-risk .book .broker-check{display:flex;align-items:center;gap:6px;font-size:13px;min-height:44px}
+#wfx-risk .broker-check input{width:18px;height:18px}
+#wfx-risk .ticket{border-top:1px solid var(--border);padding:11px 0;line-height:1.6;font-size:13px}
+#wfx-risk .ticket-head b{font-size:15px}
+#wfx-risk .ticket-head strong{color:#c7d7eb;font-weight:500}
+#wfx-risk .book .c-loss{color:#ff938f}
+#wfx-risk .ticket-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#wfx-risk .ticket-actions button{min-height:42px;flex:1 0 auto;font-size:13px;padding:6px 8px}
+#wfx-risk .ticket-actions button:first-child{color:#80dcff;border-color:#337da3}
+#wfx-risk [data-role=bookmsg]:not(:empty){margin:8px 0;font-size:13px}
+#wfx-risk .past{border-top:1px solid var(--border)}
+@media(min-width:600px){
+  #wfx-risk .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #wfx-risk .quick .book-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #wfx-risk .ticket-actions button{flex:0 1 auto;min-width:120px}
 }

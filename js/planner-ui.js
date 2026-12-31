@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   const {plan, parseAlert, names, monitor} = root.FXDPlanner;
-  const {Store} = root.WagFXRisk;
+  const {Store, Book, Config} = root.WagFXRisk;
   const side = row => row.direction === 'LONG' ? 'BUY' : 'SELL';
 
   root.FXDPlanner.mount = function (element, handoff) {
@@ -34,7 +34,7 @@
       </div>
       <section class="pl-panel">
         <h3>Pending review</h3><p id="plan-budget"></p><div id="plan-watch"></div>
-        <p>Checks saved exposure against your latest FXD snapshot. Update or remove tickets manually in Risk Guard. No broker connection.</p>
+        <p>Checks saved exposure against your latest FXD snapshot. Confirm ticket status manually in Risk Guard. No broker connection.</p>
       </section>`;
     const fields = Array.from({length:7},(_,i)=>$('p'+i));
     let version = '', state, selected;
@@ -47,15 +47,21 @@
     };
     function pending() {
       const store = Store.trades(), matrix = Store.matrix();
-      const total = store.list.reduce((n,t)=>n+(t.status==='Positive-SL-Risk-Free'?0:t.riskPct),0);
-      $('budget').textContent = store.readable ? total.toFixed(2)+'% of 2% planned across pending and open tickets.' : 'Check exposure storage.';
-      $('budget').className = !store.readable || total>2 ? 'pl-warn' : '';
+      const prefs = Store.read(Config.KEYS.prefs).data || {};
+      const balance = Number(prefs.balance);
+      const s = Book.summary(store.list, balance);
+      $('budget').textContent = !store.readable ? 'Check exposure storage.' : s.needsBalance ?
+        'Enter balance in Risk Guard.' :
+        (prefs.mode==='coach'?'Coach demo':'Strict')+' · '+s.used.toFixed(2)+'% open · '+
+        s.waiting.toFixed(2)+'% pending · '+s.total.toFixed(2)+'% if all fill · 2% limit';
+      $('budget').className = !store.readable || s.over || s.full || s.needsBalance ? 'pl-warn' : '';
       const box = $('watch');
       box.replaceChildren();
       for (const t of store.list.filter(t => t.status==='Pending')) {
-        const status = monitor(t,matrix);
+        const reasons = Book.review(t,s,balance,prefs.cap || Config.CAP_DEFAULT);
+        const status = [monitor(t,matrix), ...reasons].join(' · ');
         message(box, t.symbol+' '+side(t)+(t.plan?' @ '+t.plan.entry:'')+' · '+status,
-          status.startsWith('Review')?'pl-warn':'');
+          reasons.length || status.startsWith('Review')?'pl-warn':'');
       }
       if (store.readable && !box.childElementCount) message(box,'No pending tickets.');
     }

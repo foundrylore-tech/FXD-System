@@ -25,7 +25,7 @@ const Config = {
   ADR_WARN: 70,
   CAP_DEFAULT: 1.5,
   CAP_MAX: 2.0,
-  STATUSES: ['Pending', 'Open', 'Positive-SL-Risk-Free']
+  STATUSES: ['Pending', 'Open', 'Positive-SL-Risk-Free', 'Watchlist', 'Cancelled', 'Closed', 'Archived']
 };
 const ALL_PAIRS = Config.PAIRS.concat(Config.CHF_PAIRS);
 
@@ -83,12 +83,79 @@ const Calc = {
   },
 
   /* Long and short themes are kept separate: no netting */
-  exposure(trades) {
+  exposure(trades, balance) {
     const out = {};
     Config.CURRENCIES.concat('CHF').forEach(c => out[c] = { long: 0, short: 0 });
-    trades.filter(t => t.status !== 'Positive-SL-Risk-Free').forEach(t =>
-      Calc.legs(t.symbol, t.direction).forEach(l => out[l.ccy][l.side] += t.riskPct));
+    trades.filter(active).forEach(t =>
+      Calc.legs(t.symbol, t.direction).forEach(l => out[l.ccy][l.side] += Book.risk(t, balance)));
     return out;
+  }
+};
+
+// Concurrent exposure. Fills move existing tickets. USD amounts stay fixed
+// when balance changes. Legacy percent-only records retain their percentage.
+const LIMIT = 2, EPS = 1e-9, PROTECTED = 'Positive-SL-Risk-Free';
+const active = t => t.status === 'Open' || t.status === 'Pending';
+const positive = n => Number.isFinite(n) && n > 0;
+const Book = {
+  risk(t, balance) {
+    return t.riskUSD != null && positive(balance) ? t.riskUSD / balance * 100 : t.riskPct;
+  },
+
+  summary(list, balance) {
+    const open = list.filter(t => t.status === 'Open');
+    const pending = list.filter(t => t.status === 'Pending');
+    const sum = rows => rows.reduce((n,t) => n + Book.risk(t, balance), 0);
+    const used = sum(open), waiting = sum(pending), total = used + waiting;
+    return {open, pending, used, waiting, total, remaining: Math.max(0, LIMIT-used),
+      available: Math.max(0, LIMIT-total), full: used >= LIMIT-EPS,
+      breach: used > LIMIT+EPS, over: total > LIMIT+EPS,
+      needsBalance: !positive(balance) && list.some(t => active(t) && t.riskUSD != null)};
+  },
+
+  // In Coach mode each candidate must still fit if it fills next.
+  assess(list, draft, balance, cap, mode) {
+    const s = Book.summary(list, balance);
+    const coach = mode === 'coach';
+    const add = Book.risk(draft, balance);
+    const legs = Calc.legs(draft.symbol, draft.direction);
+    const exposure = Calc.exposure(list, balance);
+    const opened = Calc.exposure(s.open, balance);
+    const overlap = legs.filter(l => opened[l.ccy][l.side] > 0);
+    const tooMuch = map => legs.some(l => map[l.ccy][l.side] + add > cap+EPS);
+    const potential = s.total + add;
+    const aggregate = s.needsBalance || s.used + add > LIMIT+EPS ||
+      (!coach && potential > LIMIT+EPS) ? 'FAIL' : potential > LIMIT+EPS ? 'WARN' : 'PASS';
+    const currency = tooMuch(opened) || (!coach && tooMuch(exposure)) ? 'FAIL' :
+      tooMuch(exposure) || overlap.length ? 'WARN' : 'PASS';
+    const duplicate = draft.status === 'Pending' && s.pending.some(t => t.symbol === draft.symbol);
+    const blocked = duplicate || aggregate === 'FAIL' || currency === 'FAIL';
+    return {aggregate, currency, potential, overlap, duplicate, blocked};
+  },
+
+  review(t, s, balance, cap) {
+    const reasons = [];
+    if (s.needsBalance) return ['Check balance'];
+    if (s.full) reasons.push('Open risk at limit');
+    else if (s.used + Book.risk(t,balance) > LIMIT+EPS) reasons.push('Above remaining risk');
+    const open = Calc.exposure(s.open, balance);
+    for (const {ccy,side} of Calc.legs(t.symbol,t.direction)) {
+      if (open[ccy][side] > 0) reasons.push('Also ' + side + ' ' + ccy);
+      if (open[ccy][side] + Book.risk(t,balance) > cap+EPS) reasons.push(ccy+' cap exceeded');
+    }
+    return reasons;
+  },
+
+  change(ticket, next, now) {
+    const allowed = {
+      Watchlist:['Pending','Archived'], Pending:['Open','Cancelled'],
+      Open:[PROTECTED,'Closed'], [PROTECTED]:['Open','Closed']
+    };
+    if (!allowed[ticket.status]?.includes(next)) return null;
+    const update = { ...ticket, status:next, updatedAt:now };
+    if (ticket.status === 'Pending' && next === 'Open') update.filledAt = now;
+    if (ticket.status === 'Watchlist' && next === 'Pending') update.placedAt = now;
+    return update;
   }
 };
 
@@ -136,8 +203,11 @@ const Store = {
   trades() {
     const r = Store.read(Config.KEYS.exposure);
     const valid = t => t && ALL_PAIRS.includes(t.symbol) && ['LONG', 'SHORT'].includes(t.direction) &&
-                       Number.isFinite(t.riskPct) && t.riskPct > 0 && Config.STATUSES.includes(t.status);
-    const readable = r.ok && (r.data === null || (Array.isArray(r.data) && r.data.every(valid)));
+                       positive(t.riskPct) && Config.STATUSES.includes(t.status) &&
+                       (t.riskUSD == null || positive(t.riskUSD));
+    const readable = r.ok && (r.data === null || (Array.isArray(r.data) && r.data.every(valid) &&
+      r.data.every(t=>t.id!=null && /^[\w-]+$/.test(String(t.id))) &&
+      new Set(r.data.map(t=>String(t.id))).size===r.data.length));
     return {
       readable,
       list: readable && r.data ? r.data.filter(valid).map(t => Object.assign({}, t, { id: String(t.id).replace(/[^\w-]/g, '') })) : []
@@ -146,7 +216,7 @@ const Store = {
 
   saveTrades(list) {
     const ok = Store.write(Config.KEYS.exposure, list);
-    global.dispatchEvent(new CustomEvent('wagfx:exposure-updated', { detail: list }));
+    if (ok) global.dispatchEvent(new CustomEvent('wagfx:exposure-updated', { detail: list }));
     return ok;
   },
 
@@ -185,6 +255,8 @@ function mount(root) {
   const saved = Store.read(Config.KEYS.prefs).data;
   const prefs = Object.assign({}, DEFAULTS, saved || {});
   delete prefs.includeCHF;
+  prefs.mode = prefs.mode === 'coach' ? 'coach' : 'strict';
+  prefs.cap = prefs.cap > 0 && prefs.cap <= Config.CAP_MAX ? Number(prefs.cap) : Config.CAP_DEFAULT;
   prefs.rates = Object.assign({}, prefs.rates);
   prefs.rateAt = Object.assign({}, prefs.rateAt);
   if (!ALL_PAIRS.includes(prefs.symbol)) prefs.symbol = 'EURUSD';
@@ -196,7 +268,6 @@ function mount(root) {
   let clock = Clock.state(new Date());
   let journaled = '';
   let current = null;       // last evaluation
-  let armed = null;
   let failArmed = null;     // FAIL action waiting for a second tap
 
   const field = (k, label, extra = '') =>
@@ -207,9 +278,42 @@ function mount(root) {
       <h1>Risk Guard</h1>
       <b data-role="time"></b>
     </div>
+    <section class="card book">
+      <div class="book-fields">
+        ${field('balance', 'Balance (USD)', 'placeholder="e.g. 6000"')}
+        <label class="field">Risk mode<select data-role="mode">
+          <option value="strict">Strict</option><option value="coach">Coach · Demo</option>
+        </select></label>
+      </div>
+      <div data-role="summary" aria-live="polite"></div>
+      <div data-role="tracked" class="muted"></div>
+      <p class="muted" data-role="policy"></p>
+      <div data-role="warnings" aria-live="polite"></div>
+    </section>
+
+    <section class="card book">
+      <h2>Order manager</h2>
+      <div class="muted">Manual log only. Confirm fills, stops and cancellations at your broker first.</div>
+      <details class="quick" data-role="quick">
+        <summary>+ Quick add order</summary>
+        <div class="book-fields">
+          <label class="field">Pair<select data-role="qpair">${Config.PAIRS.map(s=>'<option>'+s+'</option>').join('')}</select></label>
+          <label class="field">Side<select data-role="qside"><option value="LONG">BUY</option><option value="SHORT">SELL</option></select></label>
+          <label class="field">Risk incl. costs<input data-role="qamount" type="number" min="0" step="any" inputmode="decimal" placeholder="Amount"></label>
+          <label class="field">Unit<select data-role="qunit"><option value="usd">USD ($)</option><option value="pct">% of balance</option></select></label>
+          <label class="field">Status<select data-role="qstatus"><option>Pending</option><option>Open</option><option>Watchlist</option></select></label>
+          <button data-act="quick" class="primary">Save order</button>
+        </div>
+        <label class="broker-check"><input data-role="existing" type="checkbox"> Already placed at broker</label>
+        <div class="muted">Tracking only. Use Trade setup below for lot sizing and entry checks. Watchlist ideas reserve no risk.</div>
+      </details>
+      <div data-role="bookmsg" role="status"></div>
+      <div data-role="trades"></div>
+      <details class="past"><summary data-role="pasttitle">History</summary><div data-role="past"></div></details>
+    </section>
     <div data-role="clock"></div>
 
-    <section class="card">
+    <section class="card" data-role="setup">
       <h2>FXD shortlist</h2>
       <select data-role="pick" aria-label="Shortlisted pairs"></select>
       <div class="muted" data-role="pickinfo" style="margin-top:6px"></div>
@@ -219,7 +323,6 @@ function mount(root) {
     <section class="card">
       <h2>Trade setup</h2>
       <div class="grid">
-        ${field('balance', 'Account balance ($)', 'placeholder="e.g. 1000"')}
         ${field('riskPct', 'Risk per trade (%)')}
         <label class="field">Pair<select data-k="symbol"></select></label>
         <label class="field">Order type<select data-k="orderType">
@@ -266,23 +369,20 @@ function mount(root) {
       <div data-role="capalert"></div>
       <div data-role="bars"></div>
       <div class="muted" style="margin-top:6px">Solid = logged trades · striped = this setup · white line = cap. Long and short are not netted.</div>
-    </section>
-
-    <section class="card">
-      <h2>Active and pending trades</h2>
-      <div class="muted" data-role="tracked"></div>
-      <div data-role="trades"></div>
     </section>`;
 
   const $ = r => root.querySelector(`[data-role="${r}"]`);
   const input = k => root.querySelector(`[data-k="${k}"]`);
   const num = v => v === '' || v === null || v === undefined ? NaN : Number(v);
   const fmt = (n, d = 2) => Number.isFinite(n) ? n.toFixed(d) : '—';
-  const pct = n => +n.toFixed(2) + '%';
+  const pct = n => +n.toFixed(4) + '%';
 
   function phDay() { return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); }
 
-  function savePrefs() { prefs.marketDay = phDay(); Store.write(Config.KEYS.prefs, prefs); }
+  function savePrefs() {
+    prefs.marketDay = phDay();
+    if (!Store.write(Config.KEYS.prefs, prefs)) notifyBook('Settings could not be saved. Check storage.', true);
+  }
 
   function fillForm() {
     // Keep a saved CHF setup legible until the user chooses an FXD pair.
@@ -291,6 +391,7 @@ function mount(root) {
     root.querySelectorAll('[data-k]').forEach(el => {
       el.value = prefs[el.dataset.k];
     });
+    $('mode').value = prefs.mode;
     $('cap').value = prefs.cap;
     fillRate();
   }
@@ -342,6 +443,7 @@ function mount(root) {
       tp:String(p.tp),adr:'',traveled:'',loggedId:null,plan:p});
     fillForm(); savePrefs(); renderResults();
     say('Review balance, costs, ADR and existing exposure before tracking.');
+    if (positive(num(prefs.balance))) setTimeout(()=>$('setup').scrollIntoView?.({block:'start'}),0);
     return true;
   }
 
@@ -407,27 +509,24 @@ function mount(root) {
       else gate('adr', 'PASS', 'ADR feasibility', usage);
     }
 
-    // 6. Correlation
-    const cap = prefs.cap;
-    const logged = store.list.some(t => t.id === prefs.loggedId);
-    const base = Calc.exposure(store.list);
+    const logged = store.list.some(t => t.id === prefs.loggedId && active(t));
+    const base = Calc.exposure(store.list, v.balance);
     const legs = Calc.legs(prefs.symbol, prefs.direction);
     const add = !logged && v.riskPct > 0 ? v.riskPct : 0;
-    const over = legs.filter(l => base[l.ccy][l.side] + add > cap + 1e-9);
-    const fits = Math.max(0, cap - Math.max(...legs.map(l => base[l.ccy][l.side])));
-    if (!store.readable) gate('corr', 'FAIL', 'Currency exposure', 'Saved exposure list is unreadable, so the cap cannot be checked.');
-    else if (!(v.riskPct > 0)) gate('corr', 'WAIT', 'Currency exposure', 'Enter a risk %.');
-    else if (over.length) gate('corr', 'FAIL', 'Currency exposure',
-      over.map(l => `${l.side === 'long' ? 'Long' : 'Short'} ${l.ccy} ${pct(base[l.ccy][l.side] + add)}`).join(', ') +
-      ` exceeds the ${pct(cap)} cap. Cancel overlapping pending orders or split risk 0.5% + 0.5%. ` +
-      (logged ? '' : `Room for this trade: ${pct(fits)}.`));
-    else gate('corr', 'PASS', 'Currency exposure', logged ? 'Within cap (this setup is already logged).' : 'Within cap.');
-
-    // Count each pending/open ticket once, separately from per-currency exposure.
-    const planned = store.list.reduce((n, t) => n + (t.status === 'Positive-SL-Risk-Free' ? 0 : t.riskPct), add);
-    if (store.readable && v.riskPct > 0)
-      gate('aggregate', planned > 2 + 1e-9 ? (prefs.plan ? 'FAIL' : 'WARN') : 'PASS', 'Combined planned exposure',
-        pct(planned) + ' including pending orders and this setup. Reference budget 2%.');
+    const draft = {symbol:prefs.symbol, direction:prefs.direction, riskPct:add,
+      status:prefs.orderType === 'LIMIT' ? 'Pending' : 'Open'};
+    const check = Book.assess(store.list,draft,v.balance,prefs.cap,prefs.mode);
+    if (!store.readable) gate('corr','FAIL','Currency exposure','Check saved exposure before continuing.');
+    else if (!(v.riskPct > 0)) gate('corr','WAIT','Currency exposure','Enter a risk %.');
+    else {
+      if (!logged && !prefs.plan && check.duplicate)
+        gate('duplicate','FAIL','Pending order','Pending ticket already exists for this pair.');
+      gate('corr',check.currency,'Currency exposure',
+        check.currency === 'PASS' ? 'Within currency cap.' :
+        'Check '+legs.map(l=>l.side+' '+l.ccy).join(' and ')+' against the '+pct(prefs.cap)+' cap and open positions.');
+      gate('aggregate',check.aggregate,'Combined planned exposure',
+        pct(check.potential)+' if all fill. '+(prefs.mode==='coach' ? 'Coach demo checks the next fill against 2% open risk.' : 'Strict reserves up to 2% across open and pending.'));
+    }
 
     const ctx = matrixContext();
     const hit = ctx.FINAL;
@@ -504,7 +603,7 @@ function mount(root) {
         <div><b>${g.title}</b><div class="muted">${g.text}</div></div></div>`).join('');
 
     root.querySelector('[data-act=journal]').disabled = !lot || !rr || lot.rounded < 0.01 || (prefs.plan && (!e.plan || e.verdict === 'FAIL')) || journaled === signature();
-    root.querySelector('[data-act=add]').disabled = !(v.riskPct > 0) || e.logged || !store.readable || blocked(e);
+    root.querySelector('[data-act=add]').disabled = !positive(v.balance) || !positive(v.riskPct) || e.logged || !store.readable || blocked(e);
     renderExposure(e);
   }
 
@@ -527,30 +626,175 @@ function mount(root) {
     }).join('') + '</div></div>').join('');
 
     $('capalert').innerHTML = breaches.length
-      ? `<div class="alert c-loss" role="alert">⛔ Cap ${pct(cap)} breached: ${breaches.join(', ')}. Cancel overlapping pending orders or split risk 0.5% + 0.5%.</div>` : '';
+      ? `<div class="alert c-loss" role="alert">⛔ Cap ${pct(cap)} breached: ${breaches.join(', ')}. Review open and pending tickets plus this draft.</div>` : '';
   }
 
   function renderTrades() {
-    const pending = store.list.filter(t => t.status === 'Pending');
-    const open = store.list.filter(t => t.status === 'Open');
-    const total = [...pending, ...open].reduce((sum, t) => sum + t.riskPct, 0);
-    $('tracked').textContent = store.readable
-      ? `${pending.length} pending · ${open.length} open at risk · ${pct(total)} reserved on this device` : '';
+    const balance = num(prefs.balance), coach = prefs.mode === 'coach';
+    const s = Book.summary(store.list, balance);
+    const money = p => positive(balance) ? '$'+fmt(balance*p/100) : '—';
+    const label = p => s.needsBalance ? '—' : pct(p);
+    const metric = (name,p) => `<div><small>${name}</small><b>${money(p)}</b>${label(p)}</div>`;
+    $('policy').textContent = coach
+      ? 'Coach demo · Open risk is capped at 2%. Pending orders can fill together and exceed it. No automatic cancellations.'
+      : 'Strict · Reserve up to 2% for open and pending combined. Keep extra ideas on the watchlist.';
+    $('summary').innerHTML = '';
+    $('tracked').textContent = '';
+    $('trades').innerHTML = '';
+    $('past').innerHTML = '';
+    $('pasttitle').textContent = 'History';
     if (!store.readable) {
-      $('trades').innerHTML = '<div class="alert c-loss">Cannot read wagfx_exposure_v1. It was left untouched.</div>';
+      $('warnings').innerHTML = '<div class="alert c-loss">Cannot read saved exposure. No records were changed.</div>';
       return;
     }
-    $('trades').innerHTML = store.list.length ? store.list.map(t => `
-      <div class="trade ${t.status === 'Positive-SL-Risk-Free' ? 'free' : ''}">
-        <div><b>${Calc.label(t.symbol)}</b>
-          <span class="${t.direction === 'LONG' ? 'c-win' : 'c-loss'}">${t.direction === 'LONG' ? 'Long' : 'Short'}</span>
-          <div class="muted">${pct(t.riskPct)} risk</div></div>
-        <select data-status="${t.id}" aria-label="Status of ${Calc.label(t.symbol)}">
-          ${Config.STATUSES.map(s => `<option value="${s}" ${s === t.status ? 'selected' : ''}>${s === 'Positive-SL-Risk-Free' ? 'Positive SL / Risk-Free' : s}</option>`).join('')}
-        </select>
-        <button data-remove="${t.id}" aria-label="Remove ${Calc.label(t.symbol)}">✕</button>
-      </div>`).join('')
-      : '<div class="muted">No trades logged. Add your open and pending trades so the cap is accurate.</div>';
+    const room = coach ? s.remaining : s.available;
+    const used = coach ? s.used : s.total;
+    $('summary').innerHTML = `
+      <div class="budget-head"><b>${coach?'Open':'Reserved'} · ${label(used)} / 2%</b><b>${money(LIMIT)} max</b></div>
+      <div class="meter"><div style="width:${s.needsBalance?0:Math.min(100,used/LIMIT*100)}%" class="${used>=LIMIT-EPS?'limit':''}"></div></div>
+      <div class="metrics">${metric('Open risk',s.used)}${metric('Pending risk',s.waiting)}
+        ${metric(coach?'Room to 2% open':'Unreserved',room)}${metric('If all fill',s.total)}</div>`;
+    $('tracked').textContent = s.needsBalance ? 'Enter the current balance to check exposure.' :
+      `${s.pending.length} pending · ${s.open.length} open at risk · ${pct(s.total)} combined`;
+    const alerts = [];
+    if (positive(balance) && store.list.some(t=>active(t) && positive(t.stopUSD))) {
+      const estimate = rows => rows.reduce((n,t)=>n+(positive(t.stopUSD)?t.stopUSD:Book.risk(t,balance)*balance/100),0);
+      $('summary').innerHTML += '<p class="muted">Estimated loss at SL incl. costs · $'+fmt(estimate(s.open))+
+        ' open / $'+fmt(estimate(s.pending))+' pending. Limits use reserved budgets.</p>';
+    }
+    if (s.needsBalance) alerts.push('Balance missing. Risk totals unavailable.');
+    else {
+      if (s.full) alerts.push((s.breach?'Open risk over 2%.':'Open risk reached 2%.')+
+        (s.pending.length?' Review and cancel remaining entry orders at the broker.':' No room for new risk.'));
+      else if (s.over) alerts.push('If all fill, risk exceeds 2% by '+pct(s.total-LIMIT)+'. Review pending orders.');
+      const totals = Calc.exposure(store.list,balance);
+      const breaches = Object.entries(totals).flatMap(([ccy,row]) => ['long','short']
+        .filter(side=>row[side]>prefs.cap+EPS).map(side=>side+' '+ccy+' '+pct(row[side])));
+      if (breaches.length) alerts.push('Above '+pct(prefs.cap)+' if filled · '+breaches.join(', '));
+    }
+    const reviews = new Map(s.pending.map(t=>[t, Book.review(t,s,balance,prefs.cap)]));
+    const flagged = s.pending.filter(t=>reviews.get(t).length);
+    if (flagged.length && !s.needsBalance) alerts.push('Review for cancellation · '+flagged.map(t=>t.symbol).join(', '));
+    $('warnings').innerHTML = alerts.length ? `<div class="alert ${s.full || !coach?'c-loss':'c-warn'}">${alerts.join('<br>')}</div>` : '';
+
+    const actions = {
+      Watchlist:[['Pending','Move to pending'],['Archived','Archive']],
+      Pending:[['Open','Triggered'],['Cancelled','Confirm cancelled']],
+      Open:[[PROTECTED,'SL protected'],['Closed','Closed']],
+      [PROTECTED]:[['Open','Restore risk'],['Closed','Closed']]
+    };
+    function ticket(t) {
+      const risk = Book.risk(t,balance), notes = reviews.get(t) || [];
+      const side = t.direction === 'LONG' ? 'BUY' : 'SELL';
+      const buttons = actions[t.status];
+      const status = t.status===PROTECTED?'SL protected':t.status;
+      const stamp = Date.parse(t.updatedAt || t.createdAt);
+      const date = Number.isFinite(stamp) ? new Date(stamp+28800000).toISOString().slice(0,16).replace('T',' ')+' PH' : '';
+      const amount = positive(t.riskUSD)?'$'+fmt(t.riskUSD):buttons?money(risk):'Legacy';
+      const amountText = amount + (positive(balance)||!t.riskUSD?' · '+pct(buttons?risk:t.riskPct):'');
+      const description = t.status===PROTECTED?'Excluded · original '+amountText:amountText;
+      return `<article class="ticket">
+        <div class="ticket-head"><b>${t.symbol} <span class="${side==='BUY'?'c-win':'c-loss'}">${side}</span></b>
+          <strong>${status}</strong></div>
+        <div>${description}${buttons?'':' · '+date}</div>
+        ${positive(t.stopUSD)?'<div class="muted">Estimated SL $'+fmt(t.stopUSD)+' · '+fmt(t.lots)+' lot · budget reserved above</div>':''}
+        ${notes.length?'<div class="c-warn">Review · '+notes.join(' · ')+'</div>':''}
+        ${buttons?'<div class="ticket-actions">'+buttons.map(([next,name])=>
+          `<button data-ticket="${t.id}" data-from="${t.status}" data-next="${next}">${name}</button>`).join('')+
+          `<button data-ticket="${t.id}" data-from="${t.status}" data-next="edit">Edit risk</button></div>`:''}
+      </article>`;
+    }
+    const tickets = [...s.pending,...s.open,...store.list.filter(t=>t.status===PROTECTED || t.status==='Watchlist')];
+    const past = store.list.filter(t=>!actions[t.status]).sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
+    $('trades').innerHTML = tickets.map(ticket).join('') || '<p class="muted">No active orders. Log one above or use Trade setup below.</p>';
+    $('pasttitle').textContent = 'History ('+past.length+')';
+    $('past').innerHTML = past.map(ticket).join('') || '<p class="muted">No closed, cancelled or archived orders.</p>';
+  }
+
+  function notifyBook(message, error=false) {
+    $('bookmsg').className = error ? 'c-warn' : 'c-win';
+    $('bookmsg').textContent = message;
+  }
+
+  function commitBook(list, message) {
+    failArmed = null;
+    const latest = Store.trades();
+    if (!latest.readable || JSON.stringify(latest.list)!==JSON.stringify(store.list)) {
+      refresh(); notifyBook('Orders changed. Check the list again.',true); return false;
+    }
+    const ok = Store.saveTrades(list);
+    store = Store.trades();
+    renderTrades(); renderResults();
+    if (ok && $('warnings').innerHTML) message += ' · Check risk warnings above.';
+    notifyBook(ok ? message : 'Storage unavailable. Change was not saved.', !ok || !!$('warnings').innerHTML);
+    return ok;
+  }
+
+  function canReserve(ticket, existing) {
+    const balance = num(prefs.balance);
+    if (!positive(balance)) { notifyBook('Enter balance first.',true); return false; }
+    const check = Book.assess(store.list,ticket,balance,prefs.cap,prefs.mode);
+    if (!check.blocked) return true;
+    const reason = check.duplicate ? 'Pending order already logged for '+ticket.symbol :
+      check.aggregate==='FAIL' ? 'Exceeds 2% risk limit' : 'Exceeds currency cap';
+    if (existing && global.confirm(reason+'. Record only if this is a separate order already at your broker. Continue?')) return true;
+    notifyBook(reason+'. Use Watchlist for ideas or verify existing broker orders.',true);
+    return false;
+  }
+
+  function quickAdd() {
+    store = Store.trades();
+    const balance = num(prefs.balance), inputRisk = num($('qamount').value);
+    const symbol = $('qpair').value, direction = $('qside').value, status = $('qstatus').value;
+    if (!store.readable) return renderTrades();
+    if (!positive(balance)) return notifyBook('Enter balance first.',true);
+    const riskUSD = $('qunit').value==='pct' ? inputRisk*balance/100 : inputRisk;
+    const riskPct = riskUSD/balance*100;
+    if (!positive(riskUSD) || !positive(riskPct) || riskUSD<0.01 || !Config.PAIRS.includes(symbol) ||
+        !['LONG','SHORT'].includes(direction) || !['Watchlist','Pending','Open'].includes(status))
+      return notifyBook('Enter a valid pair, side and risk of at least $0.01.',true);
+    const t = {id:newId(),symbol,direction,status,riskPct,riskUSD,createdAt:new Date().toISOString(),
+      pair:Calc.label(symbol),orderType:status==='Open'?'MANUAL':'LIMIT'};
+    if (status!=='Watchlist' && !canReserve(t,$('existing').checked)) return;
+    if (commitBook([...store.list,t],symbol+' saved · '+status)) {
+      $('qamount').value = '';
+      $('existing').checked = false;
+    }
+  }
+
+  function updateTicket({ticket:id,from,next}) {
+    store = Store.trades();
+    const t = store.list.find(row=>row.id===id);
+    if (!store.readable || !t || t.status!==from) {
+      renderTrades(); return notifyBook('Order changed. Check the list again.',true);
+    }
+    const now = new Date().toISOString();
+    let updated;
+    if (next==='edit') {
+      const balance = num(prefs.balance);
+      if (!positive(balance)) return notifyBook('Enter balance first.',true);
+      const value = global.prompt('Current risk in USD including costs for '+t.symbol+' at your broker',fmt(Book.risk(t,balance)*balance/100));
+      if (value===null) return;
+      const riskUSD = num(value);
+      if (!positive(riskUSD) || riskUSD<0.01 || !positive(riskUSD/balance*100)) return notifyBook('Invalid USD amount.',true);
+      updated = {...t,riskUSD,riskPct:riskUSD/balance*100,updatedAt:now};
+      delete updated.stopUSD;
+      if (active(t) && riskUSD > Book.risk(t,balance)*balance/100 &&
+          Book.assess(store.list.filter(row=>row!==t),updated,balance,prefs.cap,prefs.mode).blocked &&
+          !global.confirm('Over the limit. Confirm this is the existing risk at your broker?')) return;
+    } else {
+      updated = Book.change(t,next,now);
+      if (!updated) return;
+      if (next==='Pending' && !canReserve(updated,false)) return;
+      if (next==='Pending' && !updated.riskUSD) updated.riskUSD = updated.riskPct*num(prefs.balance)/100;
+      if (next==='Cancelled' && !global.confirm('Has the broker confirmed cancellation of '+t.symbol+'? This only updates your log.')) return;
+      if (next==='Closed' && !global.confirm('Confirm '+t.symbol+' is closed at your broker?')) return;
+      if (next===PROTECTED && !global.confirm('Confirmed SL at breakeven or better for '+t.symbol+'? This excludes its risk from totals. Costs and slippage can still cause a loss.')) return;
+    }
+    const ok = commitBook(store.list.map(row=>row===t?updated:row),
+      t.symbol+' updated · '+(updated.status===PROTECTED?'SL protected':updated.status));
+    if (ok && next==='Open' && $('warnings').innerHTML)
+      $('warnings').scrollIntoView?.({block:'center'});
   }
 
   /* ---------- actions ---------- */
@@ -560,7 +804,8 @@ function mount(root) {
   const say = text => { failArmed = null; $('msg').textContent = text; };
 
   function blocked(e) {
-    return !!prefs.plan && (!e.plan || ['INCOMPLETE','FAIL'].includes(e.verdict));
+    return e.gates.some(g => ['aggregate','corr','duplicate'].includes(g.id) && g.status === 'FAIL') ||
+      (!!prefs.plan && (!e.plan || ['INCOMPLETE','FAIL'].includes(e.verdict)));
   }
 
   /* FAIL stops a setup. Manual mode still lets a second tap record a ticket
@@ -568,7 +813,7 @@ function mount(root) {
   function passesFail(act, e) {
     if (e.verdict !== 'FAIL') return true;
     if (prefs.plan) return false;
-    const key = act + signature();
+    const key = act + signature() + prefs.mode + prefs.cap;
     if (failArmed === key) return true;
     say('FAIL: do not enter this trade. Tap again only to record one already placed at your broker.');
     failArmed = key;
@@ -582,15 +827,20 @@ function mount(root) {
     if (!store.readable || !(num(prefs.riskPct) > 0) || e.logged || blocked(e)) {
       renderResults(); say('Review the current risk gates.'); return;
     }
+    if (!positive(e.v.riskPct) || !positive(e.v.balance) || !positive(e.v.balance*e.v.riskPct/100)) {
+      say('Enter balance and risk first.'); return;
+    }
     if (!passesFail('add', e)) return;
     const trade = {
-      ...(e.plan ? {plan:e.plan,lots:e.lot.rounded} : {}),
+      ...(e.plan ? {plan:e.plan} : {}),
+      riskUSD:e.v.balance*e.v.riskPct/100,
+      ...(e.lot?.rounded > 0 ? {lots:e.lot.rounded, stopUSD:e.lot.rounded*(e.v.sl+e.v.friction)*e.pip.value} : {}),
       id: newId(), symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction,
       riskPct: num(prefs.riskPct), status: prefs.orderType === 'LIMIT' ? 'Pending' : 'Open',
       orderType: prefs.orderType, createdAt: new Date().toISOString()
     };
+    if (!Store.saveTrades([...store.list,trade])) { say('Could not save: browser storage is blocked or full.'); return; }
     store.list.push(trade);
-    if (!Store.saveTrades(store.list)) { say('Could not save: browser storage is blocked or full.'); return; }
     prefs.loggedId = trade.id;
     savePrefs(); renderTrades(); renderResults();
     say(`Added to exposure as ${trade.status}.`);
@@ -640,6 +890,7 @@ function mount(root) {
       if (k === 'symbol' || k === 'riskPct') prefs.loggedId = null;
     } else return;
     say(''); savePrefs(); renderResults();
+    if (el.dataset.k==='balance') renderTrades();
   }
 
   root.addEventListener('input', onEdit);
@@ -651,12 +902,10 @@ function mount(root) {
     } else if (el.dataset.role === 'cap') {
       const c = Number(el.value);
       prefs.cap = c > 0 ? Math.min(c, Config.CAP_MAX) : Config.CAP_DEFAULT;
-      el.value = prefs.cap; savePrefs(); renderResults();
-    } else if (el.dataset.status) {
-      store = Store.trades();
-      const t = store.list.find(x => x.id === el.dataset.status);
-      if (store.readable && t) { t.status = el.value; Store.saveTrades(store.list); }
-      renderTrades(); renderResults();
+      el.value = prefs.cap; savePrefs(); renderTrades(); renderResults();
+    } else if (el.dataset.role === 'mode') {
+      prefs.mode = el.value==='coach' ? 'coach' : 'strict';
+      say(''); savePrefs(); renderTrades(); renderResults();
     }
   });
 
@@ -666,22 +915,20 @@ function mount(root) {
     if (btn.dataset.dir) { if (prefs.direction !== btn.dataset.dir) delete prefs.plan; prefs.direction = btn.dataset.dir; prefs.loggedId = null; say(''); savePrefs(); renderResults(); }
     else if (btn.dataset.act === 'add') addTrade();
     else if (btn.dataset.act === 'journal') sendJournal();
-    else if (btn.dataset.remove) {
-      if (armed !== btn.dataset.remove) {       // two taps to delete
-        armed = btn.dataset.remove; btn.textContent = 'Remove?';
-        setTimeout(() => { if (armed === btn.dataset.remove) { armed = null; btn.textContent = '✕'; } }, 3000);
-        return;
-      }
-      armed = null;
-      store = Store.trades();
-      if (!store.readable) { renderTrades(); return; }
-      store.list = store.list.filter(t => t.id !== btn.dataset.remove);
-      Store.saveTrades(store.list);
-      renderTrades(); renderResults();
-    }
+    else if (btn.dataset.act==='quick') quickAdd();
+    else if (btn.dataset.ticket) updateTicket(btn.dataset);
   });
 
   function refresh() {
+    const saved = Store.read(Config.KEYS.prefs).data;
+    if (saved) {
+      prefs.balance = saved.balance ?? '';
+      prefs.mode = saved.mode === 'coach' ? 'coach' : 'strict';
+      prefs.cap = saved.cap > 0 && saved.cap <= Config.CAP_MAX ? Number(saved.cap) : Config.CAP_DEFAULT;
+      input('balance').value = prefs.balance;
+      $('mode').value = prefs.mode;
+      $('cap').value = prefs.cap;
+    }
     matrix = Store.matrix(); store = Store.trades();
     fillPick(); renderTrades(); renderResults();
   }
@@ -713,7 +960,7 @@ function mount(root) {
 }
 
 /* ================= 6. PUBLIC API ================= */
-global.WagFXRisk = { Config, Calc, Clock, Store, mount };
+global.WagFXRisk = { Config, Calc, Clock, Store, Book, mount };
 if (!global.__WAGFX_SHELL__ && document.getElementById('wfx-risk')) global.wagfxRisk = mount(document.getElementById('wfx-risk'));
 
 })(window);

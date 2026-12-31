@@ -166,7 +166,7 @@ function setupGuard(t) {
   t.after(()=>risk.destroy());
   const change=(k,value)=>guard.input({target:{dataset:{k},value}});
   const act=act=>guard.click({target:{closest:()=>({dataset:{act}})}});
-  return {risk,ui,controls,values,change,act};
+  return {risk,ui,controls,values,change,act,guard};
 }
 
 test('Manual Risk Guard caps the journal and treats exhausted ADR as a warning', t => {
@@ -251,4 +251,148 @@ test('Exposure counts saved tickets without including the unsaved draft', t => {
   WagFXRisk.Store.saveTrades(rows);
   risk.refresh();
   assert.match(tracked(), /5 pending · 1 open at risk · 1.2%/);
+});
+
+function orderManager(t) {
+  const {guard,values,controls,change,act,risk} = setupGuard(t);
+  const role = key=>controls.get('[data-role='+key+']');
+  const list = ()=>WagFXRisk.Store.trades().list;
+  const select = (key,value)=>{
+    role(key).value=value;
+    guard.change({target:role(key)});
+  };
+  function add(symbol, risk, status='Pending', unit='usd', existing=false) {
+    for (const [key,value] of Object.entries({qpair:symbol,qside:'SHORT',qstatus:status,qunit:unit,qamount:String(risk)}))
+      role(key).value=value;
+    role('existing').checked=existing;
+    act('quick');
+  }
+  function update(symbol,next) {
+    const row=list().find(t=>t.symbol===symbol);
+    const dataset={ticket:row.id,from:row.status,next};
+    assert.ok(role('trades').innerHTML.includes('data-ticket="'+row.id+'" data-from="'+row.status+'" data-next="'+next+'"'));
+    guard.click({target:{closest:()=>({dataset})}});
+  }
+  change('balance','6000');
+  return {add,update,list,select,role,change,values,risk,act};
+}
+
+test('Strict defaults to combined 2%, excludes watchlist and blocks an over-budget promotion', t=>{
+  const {add,role,list,update,select,risk} = orderManager(t);
+  assert.equal(role('mode').value,'strict');
+  add('AUDUSD',30);
+  add('EURJPY',0.7,'Open','pct');
+  add('NZDCAD',48);
+  add('GBPCHF',10);
+  add('GBPUSD',0.01);
+  assert.match(role('bookmsg').textContent,/Exceeds 2%/);
+  assert.equal(list().length,3);
+  add('GBPUSD',30,'Watchlist');
+  update('GBPUSD','Pending');
+  assert.equal(list()[3].status,'Watchlist');
+  assert.match(role('tracked').textContent,/2 pending · 1 open at risk · 2%/);
+  select('mode','coach');
+  update('GBPUSD','Pending');
+  assert.equal(list()[3].status,'Pending');
+  risk.refresh();
+  assert.equal(role('mode').value,'coach');
+  assert.match(role('warnings').innerHTML,/exceeds 2%/);
+});
+
+test('Coach demo, $6,000 account: first fills, overlap, remaining budget, refusal and confirmation', t=>{
+  const {add,role,list,update,select,risk} = orderManager(t);
+  select('mode','coach');
+  for (const [pair,amount] of [['AUDUSD',30],['EURJPY',42],['AUDCAD',24],['GBPUSD',48],['NZDCAD',42]]) add(pair,amount);
+  update('AUDUSD','Open');
+  assert.match(role('trades').innerHTML,/Also short AUD/);
+  update('EURJPY','Open');
+  for (const amount of ['72.00','114.00','48.00','186.00']) assert.ok(role('summary').innerHTML.includes('$'+amount));
+  assert.equal(list().length,5);
+  add('GBPNZD',49);
+  assert.equal(list().length,5);
+  update('GBPUSD','Open');
+  assert.match(role('warnings').innerHTML,/reached 2%.*AUDCAD, NZDCAD/);
+  assert.equal(list().filter(x=>x.status==='Pending').length,2);
+  global.confirm=()=>false;
+  update('AUDCAD','Cancelled');
+  assert.equal(list()[2].status,'Pending');
+  global.confirm=()=>true;
+  update('AUDCAD','Cancelled');
+  update('NZDCAD','Cancelled');
+  risk.refresh();
+  assert.match(role('tracked').textContent,/0 pending · 3 open at risk · 2%/);
+  assert.equal(role('pasttitle').textContent,'History (2)');
+  assert.match(role('past').innerHTML,/AUDCAD/);
+  assert.equal(WagFXRisk.Calc.exposure(list(),6000).CAD.long,0);
+});
+
+test('Same-side review, headroom and a real overfill stay visible until confirmed exit', t=>{
+  const {add,role,select,update,list,change} = orderManager(t);
+  select('mode','coach');
+  add('EURUSD',72);
+  add('GBPJPY',54);
+  update('EURUSD','Open');
+  assert.match(role('trades').innerHTML,/Above remaining risk/);
+  update('GBPJPY','Open');
+  assert.match(role('warnings').innerHTML,/over 2%/);
+  update('EURUSD','Positive-SL-Risk-Free');
+  assert.match(role('tracked').textContent,/0.9%/);
+  update('EURUSD','Open');
+  assert.match(role('tracked').textContent,/2.1%/);
+  update('GBPJPY','Closed');
+  change('balance','3000');
+  assert.match(role('tracked').textContent,/2.4%/);
+  assert.equal(list()[0].riskUSD,72);
+  global.prompt=()=> '24';
+  update('EURUSD','edit');
+  assert.match(role('tracked').textContent,/0.8%/);
+  assert.equal(list()[1].status,'Closed');
+});
+
+test('Duplicate pending and currency limits need explicit broker confirmation to reconcile', t=>{
+  const {add,role,list,select} = orderManager(t);
+  add('AUDUSD',60,'Open');
+  add('AUDCAD',36);
+  assert.match(role('bookmsg').textContent,/currency cap/);
+  select('mode','coach');
+  add('AUDCAD',36);
+  assert.equal(list().length,1);
+  add('EURJPY',12);
+  add('EURJPY',12);
+  assert.match(role('bookmsg').textContent,/already logged/);
+  assert.equal(list().length,2);
+  global.confirm=()=>false;
+  add('AUDCAD',36,'Pending','usd',true);
+  assert.equal(list().length,2);
+  global.confirm=()=>true;
+  add('AUDCAD',36,'Pending','usd',true);
+  assert.match(role('warnings').innerHTML,/short AUD/);
+  assert.equal(list().length,3);
+});
+
+test('Quick log rejects invalid values and failed writes leave exposure untouched', t=>{
+  const {add,role,list,values,update} = orderManager(t);
+  for (const v of [0,-1,Infinity,'bad','']) add('AUDUSD',v);
+  assert.equal(list().length,0);
+  add('NZDUSD',20);
+  global.localStorage.setItem=()=>{throw Error('Quota')};
+  update('NZDUSD','Cancelled');
+  assert.match(role('bookmsg').textContent,/not saved/);
+  assert.equal(list()[0].status,'Pending');
+  values.set('wagfx_exposure_v1','bad');
+  add('NZDUSD',20);
+  assert.equal(values.get('wagfx_exposure_v1'),'bad');
+  assert.match(role('warnings').innerHTML,/Cannot read/);
+});
+
+test('Trade setup preserves capped SL estimate and keeps reservation separate', t=>{
+  const {role,change,act,list} = orderManager(t);
+  for (const [k,v] of Object.entries({riskPct:1,sl:40,friction:2,tp:80})) change(k,String(v));
+  act('add');
+  const row=list()[0];
+  assert.equal(row.lots,0.06);
+  assert.equal(row.riskUSD,60);
+  assert.ok(Math.abs(row.stopUSD-25.2)<1e-9);
+  assert.match(role('summary').innerHTML,/25\.20 pending/);
+  assert.match(role('tracked').textContent,/1% combined/);
 });
