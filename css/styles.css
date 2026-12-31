@@ -200,7 +200,10 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 }
 
 /* Risk Guard · exposure and broker log */
-#wfx-risk [data-role=setup]{scroll-margin-top:155px}
+#wfx-risk [data-role=setup],#wfx-risk .quick{scroll-margin-top:155px}
+#wfx-risk [data-role=qbias]{margin-bottom:5px;font-size:13px}
+#wfx-risk [data-act=cancel-edit]{width:100%;margin:8px 0 0}
+#wfx-risk .delete-ticket{margin-top:8px;color:#ffaba8;min-height:42px;border-color:#854451}
 #wfx-risk .book{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #wfx-risk .book-fields,#wfx-risk .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
 #wfx-risk .book-fields :is(input,select,button){min-height:42px;font-size:15px}

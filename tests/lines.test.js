@@ -13,8 +13,11 @@ test('One manual overlay exposes the full shortlist without trade planning filte
   assert.ok(pine.includes('mode=input.string("Confirmed H1"'));
   assert.ok(pine.includes('view=input.string("Pairs"'));
   assert.ok(pine.includes('minGap=input.int(5,'));
-  assert.ok(pine.includes('chartGap=ready?f_gap(baseScore,quoteScore):0'));
-  assert.match(pine,/^ready=chartOK and allowed and sameFeed and clockOK and continuous and miss==0 and px>0$/m);
+  assert.ok(pine.includes('chartGap=basketOK?f_gap(baseScore,quoteScore):0'));
+  assert.match(pine,/^basketOK=chartOK and allowed and clockOK and continuous and miss==0$/m);
+  assert.match(pine,/^ready=basketOK and sameFeed and px>0$/m);
+  assert.match(pine,/^showP=.*and basketOK$/m);
+  assert.match(pine,/^drawOK=.*sameFeed.*chartCt==ct$/m);
   assert.match(pine,/^fresh=ready and barstate.isrealtime and not live and not stale/m);
   const pairs=[...pine.matchAll(/=f_pair\("([A-Z]+)",v(\w+),v(\w+),t(\w+),t(\w+)\)/g)];
   assert.deepEqual(pairs.map(m=>m[1]),FXD.pairs);
@@ -41,7 +44,7 @@ test('Six prior levels use native periods and distinct drawing styles', () => {
 });
 
 test('Only levels on the pullback side are highlighted and the zone is optional',()=>{
-  assert.match(pine,/^px=prev\?px1:px0$/m);
+  assert.match(pine,/^px=chartCt==stamp\?px0:chartPrev\?px1:float\(na\)$/m);
   assert.match(pine,/^widthPips=input.float\(0,/m);
   assert.match(pine,/pip=syminfo.currency=="JPY"\?0.01:0.0001/);
   assert.match(pine,/pull=enabled and ready and not stale and \(\(chartGap>0 and v<px\) or \(chartGap<0 and v>px\)\)/);
@@ -120,4 +123,51 @@ test('The manual shortlist reproduces both reference cards, including pairs with
   assert.equal(ctx.f_gap(99,6),0);
   ctx.minGap=8;
   assert.equal(ctx.f_gap(0,-6),0);
+});
+
+test('H1 selection uses matching close across mixed update timing, never a partial basket',()=>{
+  const vm=require('node:vm');
+  const expr=pine.split('\n').find(x=>x.startsWith('f_at(')).split('=>')[1];
+  const at=vm.runInNewContext('(v,p,t,u,goal,preview)=>'+expr.replaceAll(' and ',' && ')
+    .replace('not preview','!preview').replace('int(na)','null'));
+  const h=3600000, close=20*h;
+  assert.match(pine,/\[ct,pt\]=request\.security\(broker\+":EURUSD","60",\[time_close,time_close\[1\]\]/);
+  assert.ok(pine.includes('both=f_at(v,p,t,u,stamp,live)'));
+  assert.match(pine,/^stamp=prev\?pt:ct$/m);
+  const aliases=[...pine.matchAll(/^\[([a-z]{2}1),.+\]=f_read\("([A-Z]+)"\)/gm)];
+  const slots=pine.split('\n').find(l=>l.startsWith('slotVotes='));
+  assert.deepEqual([...slots.matchAll(/f_missing\((\w+)\)/g)].map(m=>m[1]),aliases.map(x=>x[1]));
+  assert.ok(pine.includes('miss=array.sum(slotVotes)'));
+  const bars=FXD.pairs.map((_,i)=>i%2?[999,i,close+h,close]:[i,888,close,close-h]);
+  assert.deepEqual(bars.map(row=>at(...row,close,false)),FXD.pairs.map((_,i)=>i));
+  assert.equal(at(1,2,close-h,close-2*h,close,false),null);
+  assert.equal(at(1,2,close+49*h,close,close,false),null);
+  assert.equal(at(1,2,close+h,close,close,true),null);
+  assert.equal(at(1,2,close+h,close,close+h,true),1);
+  assert.equal(at(null,2,close,close-h,close,false),null);
+});
+
+test('Every chart pair reads its own basket scores across all FINAL values and thresholds',()=>{
+  const vm=require('node:vm');
+  const rows=pine.split('\n');
+  const ctx=vm.createContext({math:Math,allowed:true,basketOK:true,syminfo:{},
+    str:{substring:(s,a,b)=>s.substring(a,b)},minGap:5});
+  for (const name of ['score','f_gap']) {
+    const [sig,body]=rows.find(l=>l.startsWith(name+'(')).split('=>');
+    vm.runInContext('function '+sig+'{return '+body.replaceAll(' and ',' && ')+'}',ctx);
+  }
+  const program=new vm.Script(rows.filter(l=>/^(baseCode|quoteCode|baseScore|quoteScore|chartGap)=/.test(l)).join('\n'));
+  const finals=['i',...Array.from({length:13},(_,i)=>i-6)];
+  for(const bit of [1,2,4]) for(const gap of [5,8,12]) for(const a of finals) for(const b of finals){
+    const text=FXD.currencies.map((c,i)=>c+' '+((i&bit)?a:b)).join('\n');
+    const scores=FXD.calculate('final',text,gap);
+    ctx.minGap=gap;
+    for (const [code,{value}] of Object.entries(scores.scores)) ctx['v'+code]=value==='i'?99:value;
+    for(const pair of FXD.pairs) {
+      ctx.syminfo.ticker=pair;
+      program.runInContext(ctx);
+      const hit=scores.shortlist.find(row=>row.symbol===pair);
+      assert.equal(ctx.chartGap,hit?(hit.direction==='LONG'?hit.gap:-hit.gap):0,pair);
+    }
+  }
 });

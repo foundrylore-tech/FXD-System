@@ -237,7 +237,7 @@ const Store = {
     try {
       const {gap, current} = global.FXD.load();
       const data = current && global.FXD.evaluate(current, gap);
-      return {shortlist: data?.shortlist || [], stamp: data?.stamp,
+      return {shortlist: data?.shortlist || [], excluded: data?.excluded || [], stamp: data?.stamp,
         info: current && {at: current.at, feed: current.feed, format: current.format, gap}};
     } catch {
       return {shortlist: [], error: true};
@@ -268,6 +268,7 @@ function mount(root) {
   let clock = Clock.state(new Date());
   let journaled = '';
   let current = null;       // last evaluation
+  let editingOrder = null;
   let failArmed = null;     // FAIL action waiting for a second tap
 
   const field = (k, label, extra = '') =>
@@ -295,7 +296,7 @@ function mount(root) {
       <h2>Order manager</h2>
       <div class="muted">Manual log only. Confirm fills, stops and cancellations at your broker first.</div>
       <details class="quick" data-role="quick">
-        <summary>+ Quick add order</summary>
+        <summary data-role="qtitle">+ Quick add order</summary>
         <div class="book-fields">
           <label class="field">Pair<select data-role="qpair">${Config.PAIRS.map(s=>'<option>'+s+'</option>').join('')}</select></label>
           <label class="field">Side<select data-role="qside"><option value="LONG">BUY</option><option value="SHORT">SELL</option></select></label>
@@ -304,6 +305,8 @@ function mount(root) {
           <label class="field">Status<select data-role="qstatus"><option>Pending</option><option>Open</option><option>Watchlist</option></select></label>
           <button data-act="quick" class="primary">Save order</button>
         </div>
+        <button data-act="cancel-edit" hidden>Cancel edit</button>
+        <div data-role="qbias" class="muted" aria-live="polite"></div>
         <label class="broker-check"><input data-role="existing" type="checkbox"> Already placed at broker</label>
         <div class="muted">Tracking only. Use Trade setup below for lot sizing and entry checks. Watchlist ideas reserve no risk.</div>
       </details>
@@ -404,8 +407,22 @@ function mount(root) {
     $('rate').value = prefs.rates[quote] || '';
   }
 
+  function renderQuickBias() {
+    const symbol = $('qpair').value;
+    const row = matrix.shortlist.find(x=>x.symbol===symbol);
+    const skipped = matrix.excluded?.find(x=>x.symbol===symbol);
+    const hint = $('qbias');
+    const stale = Date.now()-matrix.stamp >= 3600000;
+    const mismatch = row && row.direction!==$('qside').value;
+    const details = row ? (row.direction==='LONG'?'BUY ':'SELL ')+row.gap+(mismatch?' · Check side':'')
+      : skipped ? skipped.reason+(skipped.gap==null?'':' · Gap '+skipped.gap) : 'No saved bias';
+    hint.textContent = matrix.info ? symbol+' · '+details+' · '+matrix.info.at.replace('T',' ')+' PH'+(stale?' · Stale':'') : 'No FXD snapshot';
+    hint.className = mismatch || stale || skipped ? 'c-warn' : 'muted';
+  }
+
   function fillPick() {
     const {shortlist, info, error} = matrix;
+    renderQuickBias();
     $('pick').hidden = !shortlist.length;
     $('pick').innerHTML = '<option value="">Choose a pair…</option>' + shortlist.map(x =>
       `<option value="${x.symbol}">${Calc.label(x.symbol)} · ${x.direction === 'LONG' ? 'Long' : 'Short'} · gap ${x.gap}</option>`
@@ -531,7 +548,11 @@ function mount(root) {
     const ctx = matrixContext();
     const hit = ctx.FINAL;
     if (!matrix.info) gate('fxd', 'WAIT', 'FXD FINAL', 'Save a complete snapshot first.');
-    else if (!hit) gate('fxd', 'FAIL', 'FXD FINAL', 'Pair is absent from the saved FINAL list.');
+    else if (!hit) {
+      const skipped = matrix.excluded.find(x=>x.symbol===prefs.symbol);
+      gate('fxd','FAIL','FXD FINAL', skipped ? prefs.symbol+' · '+skipped.reason+
+        (skipped.gap==null?'':' · Gap '+skipped.gap+' (minimum '+matrix.info.gap+')') : 'Pair is absent from the saved FINAL list.');
+    }
     else if (hit.direction !== prefs.direction)
       gate('fxd', 'FAIL', 'FXD FINAL', 'Opposite direction to the saved FINAL bias.');
     else if (Date.now() - matrix.stamp >= 3600000)
@@ -701,7 +722,8 @@ function mount(root) {
         ${notes.length?'<div class="c-warn">Review · '+notes.join(' · ')+'</div>':''}
         ${buttons?'<div class="ticket-actions">'+buttons.map(([next,name])=>
           `<button data-ticket="${t.id}" data-from="${t.status}" data-next="${next}">${name}</button>`).join('')+
-          `<button data-ticket="${t.id}" data-from="${t.status}" data-next="edit">Edit risk</button></div>`:''}
+          `<button data-ticket="${t.id}" data-from="${t.status}" data-next="edit">Edit</button></div>`:
+          `<button class="delete-ticket" data-ticket="${t.id}" data-from="${t.status}" data-next="delete">Delete</button>`}
       </article>`;
     }
     const tickets = [...s.pending,...s.open,...store.list.filter(t=>t.status===PROTECTED || t.status==='Watchlist')];
@@ -730,16 +752,54 @@ function mount(root) {
     return ok;
   }
 
-  function canReserve(ticket, existing) {
+  function canReserve(ticket, existing, original=null) {
     const balance = num(prefs.balance);
     if (!positive(balance)) { notifyBook('Enter balance first.',true); return false; }
-    const check = Book.assess(store.list,ticket,balance,prefs.cap,prefs.mode);
+    const others = original ? store.list.filter(row=>row.id!==original.id) : store.list;
+    const check = Book.assess(others,ticket,balance,prefs.cap,prefs.mode);
     if (!check.blocked) return true;
     const reason = check.duplicate ? 'Pending order already logged for '+ticket.symbol :
       check.aggregate==='FAIL' ? 'Exceeds 2% risk limit' : 'Exceeds currency cap';
-    if (existing && global.confirm(reason+'. Record only if this is a separate order already at your broker. Continue?')) return true;
+    if (existing && global.confirm(reason+'. Confirm this matches an actual order already at your broker?')) return true;
     notifyBook(reason+'. Use Watchlist for ideas or verify existing broker orders.',true);
     return false;
+  }
+
+  function resetQuick() {
+    editingOrder = null;
+    $('qtitle').textContent = '+ Quick add order';
+    $('qpair').innerHTML = Config.PAIRS.map(s=>'<option>'+s+'</option>').join('');
+    $('qstatus').innerHTML = '<option>Pending</option><option>Open</option><option>Watchlist</option>';
+    $('qstatus').value = 'Pending';
+    $('qamount').value = '';
+    $('existing').checked = false;
+    root.querySelector('[data-act=quick]').textContent = 'Save order';
+    root.querySelector('[data-act=cancel-edit]').hidden = true;
+    renderQuickBias();
+  }
+
+  function startEdit(t) {
+    if (!active(t) && ![PROTECTED,'Watchlist'].includes(t.status)) return;
+    resetQuick();
+    editingOrder = t;
+    $('quick').open = true;
+    $('qtitle').textContent = 'Quick add order · Edit '+t.symbol;
+    if (!Config.PAIRS.includes(t.symbol)) $('qpair').innerHTML += '<option>'+t.symbol+'</option>';
+    $('qpair').value = t.symbol;
+    $('qside').value = t.direction;
+    const units = t.riskUSD == null || (t.riskUnit==='pct' && positive(num(prefs.balance))) ? 'pct' : 'usd';
+    $('qunit').value = units;
+    $('qamount').value = String(units==='pct'?+Book.risk(t,num(prefs.balance)).toFixed(10):t.riskUSD);
+    // Releasing risk requires a separate confirmed cancellation, close or protective stop.
+    const states = t.status==='Watchlist' ? ['Watchlist','Pending'] :
+      t.status==='Pending' ? ['Pending','Open'] : t.status===PROTECTED ? [PROTECTED,'Open'] : ['Open'];
+    $('qstatus').innerHTML = states.map(x=>'<option value="'+x+'">'+(x===PROTECTED?'SL protected':x)+'</option>').join('');
+    $('qstatus').value = t.status;
+    root.querySelector('[data-act=quick]').textContent = 'Save changes';
+    root.querySelector('[data-act=cancel-edit]').hidden = false;
+    notifyBook('');
+    renderQuickBias();
+    $('quick').scrollIntoView?.({block:'center'});
   }
 
   function quickAdd() {
@@ -747,14 +807,47 @@ function mount(root) {
     const balance = num(prefs.balance), inputRisk = num($('qamount').value);
     const symbol = $('qpair').value, direction = $('qside').value, status = $('qstatus').value;
     if (!store.readable) return renderTrades();
+    const original = editingOrder;
+    if (original && !store.list.some(row=>row.id===original.id && JSON.stringify(row)===JSON.stringify(original))) {
+      renderTrades();
+      return notifyBook('Order changed. Cancel edit and reopen the latest record.',true);
+    }
     if (!positive(balance)) return notifyBook('Enter balance first.',true);
     const riskUSD = $('qunit').value==='pct' ? inputRisk*balance/100 : inputRisk;
     const riskPct = riskUSD/balance*100;
-    if (!positive(riskUSD) || !positive(riskPct) || riskUSD<0.01 || !Config.PAIRS.includes(symbol) ||
-        !['LONG','SHORT'].includes(direction) || !['Watchlist','Pending','Open'].includes(status))
+    const allowedPair = Config.PAIRS.includes(symbol) || original?.symbol===symbol;
+    if (!positive(riskUSD) || !positive(riskPct) || riskUSD<0.01-EPS || !allowedPair ||
+        !['LONG','SHORT'].includes(direction) || !['Watchlist','Pending','Open',PROTECTED].includes(status))
       return notifyBook('Enter a valid pair, side and risk of at least $0.01.',true);
-    const t = {id:newId(),symbol,direction,status,riskPct,riskUSD,createdAt:new Date().toISOString(),
-      pair:Calc.label(symbol),orderType:status==='Open'?'MANUAL':'LIMIT'};
+    const now = new Date().toISOString();
+    const fields = {symbol,direction,status,riskPct,riskUSD,riskUnit:$('qunit').value,pair:Calc.label(symbol)};
+    if (original) {
+      const prior = status===original.status ? original : Book.change(original,status,now);
+      if (!prior || (status===PROTECTED && original.status!==PROTECTED))
+        return notifyBook('Confirm this status using the ticket buttons.',true);
+      const changedPair = symbol!==original.symbol || direction!==original.direction;
+      if (changedPair && status===PROTECTED)
+        return notifyBook('Restore risk before changing a protected pair or side.',true);
+      const t = {...prior,...fields,updatedAt:now};
+      const oldRisk = Book.risk(original,balance);
+      if (changedPair || Math.abs(oldRisk-riskPct)>EPS) {
+        delete t.plan; delete t.stopUSD; delete t.lots;
+      }
+      if (active(t) && (changedPair || !active(original) || riskPct>oldRisk+EPS) &&
+          !canReserve(t,$('existing').checked,original)) return;
+      if (status==='Open' && original.status!=='Open' &&
+          !global.confirm('Confirm '+symbol+' is open at your broker?')) return;
+      if (!commitBook(store.list.map(row=>row.id===t.id?t:row),symbol+' updated · '+(status===PROTECTED?'SL protected':status))) return;
+      if (prefs.loggedId===t.id && (changedPair || Math.abs(oldRisk-riskPct)>EPS)) {
+        prefs.loggedId=null;
+        savePrefs(); renderResults();
+      }
+      resetQuick();
+      $('quick').open=false;
+      return;
+    }
+    if (status===PROTECTED) return;
+    const t = {...fields,id:newId(),createdAt:now,orderType:status==='Open'?'MANUAL':'LIMIT'};
     if (status!=='Watchlist' && !canReserve(t,$('existing').checked)) return;
     if (commitBook([...store.list,t],symbol+' saved · '+status)) {
       $('qamount').value = '';
@@ -769,30 +862,23 @@ function mount(root) {
       renderTrades(); return notifyBook('Order changed. Check the list again.',true);
     }
     const now = new Date().toISOString();
-    let updated;
-    if (next==='edit') {
-      const balance = num(prefs.balance);
-      if (!positive(balance)) return notifyBook('Enter balance first.',true);
-      const value = global.prompt('Current risk in USD including costs for '+t.symbol+' at your broker',fmt(Book.risk(t,balance)*balance/100));
-      if (value===null) return;
-      const riskUSD = num(value);
-      if (!positive(riskUSD) || riskUSD<0.01 || !positive(riskUSD/balance*100)) return notifyBook('Invalid USD amount.',true);
-      updated = {...t,riskUSD,riskPct:riskUSD/balance*100,updatedAt:now};
-      delete updated.stopUSD;
-      if (active(t) && riskUSD > Book.risk(t,balance)*balance/100 &&
-          Book.assess(store.list.filter(row=>row!==t),updated,balance,prefs.cap,prefs.mode).blocked &&
-          !global.confirm('Over the limit. Confirm this is the existing risk at your broker?')) return;
-    } else {
-      updated = Book.change(t,next,now);
-      if (!updated) return;
-      if (next==='Pending' && !canReserve(updated,false)) return;
-      if (next==='Pending' && !updated.riskUSD) updated.riskUSD = updated.riskPct*num(prefs.balance)/100;
-      if (next==='Cancelled' && !global.confirm('Has the broker confirmed cancellation of '+t.symbol+'? This only updates your log.')) return;
-      if (next==='Closed' && !global.confirm('Confirm '+t.symbol+' is closed at your broker?')) return;
-      if (next===PROTECTED && !global.confirm('Confirmed SL at breakeven or better for '+t.symbol+'? This excludes its risk from totals. Costs and slippage can still cause a loss.')) return;
+    if (next==='edit') return startEdit(t);
+    if (next==='delete') {
+      if (!['Closed','Cancelled','Archived'].includes(t.status)) return;
+      const question = 'Delete '+t.symbol+' ('+t.status+') from Risk Guard history? Your Journal and broker are unchanged.';
+      if (global.confirm(question)) commitBook(store.list.filter(row=>row.id!==id),t.symbol+' deleted from history.');
+      return;
     }
+    const updated = Book.change(t,next,now);
+    if (!updated) return;
+    if (next==='Pending' && !canReserve(updated,false)) return;
+    if (next==='Pending' && !updated.riskUSD) updated.riskUSD = updated.riskPct*num(prefs.balance)/100;
+    if (next==='Cancelled' && !global.confirm('Has the broker confirmed cancellation of '+t.symbol+'? This only updates your log.')) return;
+    if (next==='Closed' && !global.confirm('Confirm '+t.symbol+' is closed at your broker?')) return;
+    if (next===PROTECTED && !global.confirm('Confirmed SL at breakeven or better for '+t.symbol+'? This excludes its risk from totals. Costs and slippage can still cause a loss.')) return;
     const ok = commitBook(store.list.map(row=>row===t?updated:row),
       t.symbol+' updated · '+(updated.status===PROTECTED?'SL protected':updated.status));
+    if (ok && editingOrder?.id===id) resetQuick();
     if (ok && next==='Open' && $('warnings').innerHTML)
       $('warnings').scrollIntoView?.({block:'center'});
   }
@@ -897,7 +983,8 @@ function mount(root) {
 
   root.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset.role === 'pick' && el.value) {
+    if (['qpair','qside'].includes(el.dataset.role)) renderQuickBias();
+    else if (el.dataset.role === 'pick' && el.value) {
       pickFXD(el.value);
     } else if (el.dataset.role === 'cap') {
       const c = Number(el.value);
@@ -916,6 +1003,7 @@ function mount(root) {
     else if (btn.dataset.act === 'add') addTrade();
     else if (btn.dataset.act === 'journal') sendJournal();
     else if (btn.dataset.act==='quick') quickAdd();
+    else if (btn.dataset.act==='cancel-edit') { resetQuick(); notifyBook('Edit cancelled.'); }
     else if (btn.dataset.ticket) updateTicket(btn.dataset);
   });
 
@@ -940,7 +1028,7 @@ function mount(root) {
   const tick = () => {
     clock = Clock.state(new Date());
     const hour = Math.floor(Date.now() / 3600000);
-    if (renderClock() || previousHour !== hour) renderResults();
+    if (renderClock() || previousHour !== hour) { renderResults(); renderQuickBias(); }
     previousHour = hour;
   };
   function pickFXD(symbol) {

@@ -274,7 +274,7 @@ function orderManager(t) {
     guard.click({target:{closest:()=>({dataset})}});
   }
   change('balance','6000');
-  return {add,update,list,select,role,change,values,risk,act};
+  return {add,update,list,select,role,change,values,risk,act,guard,controls};
 }
 
 test('Strict defaults to combined 2%, excludes watchlist and blocks an over-budget promotion', t=>{
@@ -327,7 +327,7 @@ test('Coach demo, $6,000 account: first fills, overlap, remaining budget, refusa
 });
 
 test('Same-side review, headroom and a real overfill stay visible until confirmed exit', t=>{
-  const {add,role,select,update,list,change} = orderManager(t);
+  const {add,role,select,update,list,change,act} = orderManager(t);
   select('mode','coach');
   add('EURUSD',72);
   add('GBPJPY',54);
@@ -343,8 +343,9 @@ test('Same-side review, headroom and a real overfill stay visible until confirme
   change('balance','3000');
   assert.match(role('tracked').textContent,/2.4%/);
   assert.equal(list()[0].riskUSD,72);
-  global.prompt=()=> '24';
   update('EURUSD','edit');
+  role('qamount').value='24';
+  act('quick');
   assert.match(role('tracked').textContent,/0.8%/);
   assert.equal(list()[1].status,'Closed');
 });
@@ -395,4 +396,127 @@ test('Trade setup preserves capped SL estimate and keeps reservation separate', 
   assert.ok(Math.abs(row.stopUSD-25.2)<1e-9);
   assert.match(role('summary').innerHTML,/25\.20 pending/);
   assert.match(role('tracked').textContent,/1% combined/);
+});
+
+test('Edit opens Quick add, updates the same record and cancels without modifying risk', t=>{
+  const {add,update,role,act,list,controls} = orderManager(t);
+  add('AUDUSD',0.6,'Pending','pct');
+  const before=list()[0];
+  let scrolled=0;
+  role('quick').scrollIntoView=()=>scrolled++;
+  const save=controls.get('[data-act=quick]');
+  update('AUDUSD','edit');
+  assert.equal(scrolled,1);
+  assert.equal(role('quick').open,true);
+  assert.equal(save.textContent,'Save changes');
+  assert.deepEqual(['qpair','qside','qamount','qunit','qstatus'].map(k=>role(k).value),
+    ['AUDUSD','SHORT','0.6','pct','Pending']);
+  role('qamount').value='1.1';
+  act('cancel-edit');
+  assert.equal(save.textContent,'Save order');
+  assert.deepEqual(list(),[before]);
+  update('AUDUSD','edit');
+  role('qpair').value='EURJPY';
+  role('qside').value='LONG';
+  role('qunit').value='usd';
+  role('qamount').value='45';
+  role('qstatus').value='Open';
+  act('quick');
+  assert.equal(list().length,1);
+  const after=list()[0];
+  assert.deepEqual([after.id,after.createdAt],[before.id,before.createdAt]);
+  assert.deepEqual([after.symbol,after.direction,after.pair,after.riskUSD,after.riskPct,after.status],
+    ['EURJPY','LONG','EUR/JPY',45,0.75,'Open']);
+  assert.ok(after.filledAt);
+  assert.equal(role('quick').open,false);
+  assert.equal(save.textContent,'Save order');
+});
+
+test('Edit checks limits without double-counting itself and cannot overwrite newer records',t=>{
+  const {add,update,role,act,list,values} = orderManager(t);
+  add('EURUSD',50);
+  add('GBPJPY',60);
+  update('EURUSD','edit');
+  role('qamount').value='61';
+  act('quick');
+  assert.match(role('bookmsg').textContent,/Exceeds 2%/);
+  assert.equal(list()[0].riskUSD,50);
+  role('qamount').value='60';
+  act('quick');
+  assert.equal(list()[0].riskUSD,60);
+  update('EURUSD','edit');
+  role('qpair').value='GBPJPY';
+  act('quick');
+  assert.match(role('bookmsg').textContent,/already logged/);
+  const rows=list();
+  rows[0].status='Open';
+  values.set('wagfx_exposure_v1',JSON.stringify(rows));
+  act('quick');
+  assert.match(role('bookmsg').textContent,/changed/);
+  assert.deepEqual(list(),rows);
+});
+
+test('History delete is confirmed, scoped to one ID and never available on active tickets',t=>{
+  const {add,update,role,list,guard,values} = orderManager(t);
+  add('AUDUSD',30);
+  update('AUDUSD','Cancelled');
+  add('AUDUSD',45,'Open');
+  add('EURJPY',20,'Open');
+  update('EURJPY','Closed');
+  add('NZDCAD',25,'Watchlist');
+  update('NZDCAD','Archived');
+  const rows=list();
+  const remove=row=>guard.click({target:{closest:()=>({dataset:{ticket:row.id,from:row.status,next:'delete'}})}});
+  values.set('wagfx_journal_v1','[{"id":"preserve"}]');
+  assert.equal(role('past').innerHTML.match(/>Delete</g).length,3);
+  assert.doesNotMatch(role('trades').innerHTML,/>Delete</);
+  global.confirm=()=>false;
+  remove(rows[0]);
+  assert.deepEqual(list(),rows);
+  global.confirm=()=>true;
+  remove(rows[1]);
+  assert.deepEqual(list(),rows);
+  for (const i of [0,2,3]) remove(rows[i]);
+  assert.deepEqual(list(),[rows[1]]);
+  assert.equal(role('pasttitle').textContent,'History (0)');
+  assert.match(role('tracked').textContent,/0.75% combined/);
+  assert.equal(values.get('wagfx_journal_v1'),'[{"id":"preserve"}]');
+});
+
+test('All 21 pair hints follow the saved FXD snapshot and show exclusions',t=>{
+  const {risk,values,select,role}=orderManager(t);
+  const {current,gap}=parseAlert(sep);
+  values.set(FXD.key,JSON.stringify({v:1,current,source:'fxd',gap,previous:null}));
+  risk.refresh();
+  const {shortlist,excluded}=FXD.evaluate(current,gap);
+  for(const row of [...shortlist,...excluded]){
+    select('qpair',row.symbol);
+    const hint=role('qbias').textContent;
+    assert.ok(hint.includes(row.symbol));
+    assert.ok(hint.includes(row.reason || (row.direction==='LONG'?'BUY ':'SELL ')+row.gap));
+  }
+});
+
+test('Planner keeps an excluded symbol visible instead of switching to an unrelated bias',t=>{
+  const {ui,controls,values}=setupGuard(t);
+  const timer=global.setInterval;
+  global.setInterval=()=>0;
+  let planner;
+  try { planner=FXDPlanner.mount(ui,()=>assert.fail('No handoff for excluded pair')); }
+  finally { global.setInterval=timer; }
+  const {current,gap}=parseAlert(sep);
+  values.set(FXD.key,JSON.stringify({v:1,current,source:'fxd',gap,previous:null}));
+  const get=id=>controls.get('#plan-'+id);
+  planner.refresh('EURUSD');
+  get('p0').value='1.11695';
+  planner.refresh('AUDCAD');
+  assert.equal(get('pair').value,'AUDCAD');
+  assert.equal(get('p0').disabled,true);
+  assert.equal(get('p0').value,'');
+  assert.equal(get('apply').hidden,true);
+  planner.refresh();
+  assert.equal(get('pair').value,'AUDCAD');
+  planner.refresh('AUDUSD');
+  assert.equal(get('p0').disabled,false);
+  assert.equal(get('pair').value,'AUDUSD');
 });

@@ -37,7 +37,7 @@
         <p>Checks saved exposure against your latest FXD snapshot. Confirm ticket status manually in Risk Guard. No broker connection.</p>
       </section>`;
     const fields = Array.from({length:7},(_,i)=>$('p'+i));
-    let version = '', state, selected;
+    let version = '', state, selected, exclusion;
     const clear = () => fields.forEach(el => el.value = '');
     const message = (parent, text, cls='') => {
       const el = document.createElement('div');
@@ -70,6 +70,7 @@
       box.replaceChildren();
       $('apply').hidden = true;
       $('head').textContent = 'Pullback plan';
+      if (exclusion) return message(box,exclusion,'pl-warn');
       if (!selected) return message(box,'Waiting for a qualifying pair.');
       if (fields.some(el=>!el.value.trim())) return message(box,'Enter all seven prices or paste a planner alert.');
       try {
@@ -102,19 +103,25 @@
         const rows = data?.shortlist || [];
         const next = JSON.stringify([state.gap,state.current]);
         const pair = symbol || selected || rows[0]?.symbol;
-        const value = rows.some(x=>x.symbol===pair) ? pair : rows[0]?.symbol;
+        // A removed bias must never silently select a different market.
+        const skipped = data?.excluded.find(x=>x.symbol===pair);
+        exclusion = skipped ? pair+' · '+skipped.reason+(skipped.gap==null?'':' · Gap '+skipped.gap) : '';
+        const value = skipped || rows.some(x=>x.symbol===pair) ? pair : rows[0]?.symbol;
         if (version!==next || selected!==value) clear();
         version=next;
         selected=value;
-        $('pair').replaceChildren(...rows.map(x=>new Option(x.symbol+' · '+side(x)+' · Gap '+x.gap,x.symbol)));
+        const options = rows.map(x=>new Option(x.symbol+' · '+side(x)+' · Gap '+x.gap,x.symbol));
+        if (skipped) options.unshift(new Option(exclusion,pair));
+        $('pair').replaceChildren(...options);
         $('pair').value=selected || '';
         $('fields').hidden=!selected;
+        fields.forEach(el=>el.disabled=!!skipped);
         $('source').textContent = !data ? 'Save a snapshot in FXD Bias or import an alert.' :
           state.current.feed+' · '+state.current.at.replace('T',' ')+' PH'+(Date.now()-data.stamp>=3600000?' · Stale':'')+
           (rows.length?'':' · No qualifying pairs');
         render();
       } catch(e) {
-        version=''; selected=null; clear(); $('fields').hidden=true;
+        version=''; selected=null; exclusion=''; clear(); $('fields').hidden=true;
         $('source').textContent=e.message;
         render();
       }
