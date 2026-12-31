@@ -264,25 +264,27 @@ radius=widthPips*pip
 visRange=ta.highest(high,60)-ta.lowest(low,60)
 nearGap=math.max(10*pip,nz(visRange)*0.055)
 endX=bar_index+rightReach
-stepX=tags=="Name + price"?18:tags=="Price"?13:8
-var py=array.new_float(6,na)
-var pxArr=array.new_int(6,0)
-f_hit(idx,cx,cy)=>(idx>0 and not na(array.get(py,0)) and array.get(pxArr,0)==cx and math.abs(cy-array.get(py,0))<nearGap) or (idx>1 and not na(array.get(py,1)) and array.get(pxArr,1)==cx and math.abs(cy-array.get(py,1))<nearGap) or (idx>2 and not na(array.get(py,2)) and array.get(pxArr,2)==cx and math.abs(cy-array.get(py,2))<nearGap) or (idx>3 and not na(array.get(py,3)) and array.get(pxArr,3)==cx and math.abs(cy-array.get(py,3))<nearGap) or (idx>4 and not na(array.get(py,4)) and array.get(pxArr,4)==cx and math.abs(cy-array.get(py,4))<nearGap)
+// Every line ends at endX. Only the label body changes sides for a close pair.
+f_near(delta)=>delta>0 and delta<nearGap
+f_neighbor(v,d)=>(useDay and (f_near((dh-v)*d) or f_near((dl-v)*d))) or (useWeek and (f_near((wh-v)*d) or f_near((wl-v)*d))) or (useMonth and (f_near((mh-v)*d) or f_near((ml-v)*d)))
+f_style(v)=>above=f_neighbor(v,1),below=f_neighbor(v,-1),above and not below?label.style_label_upper_left:below and not above?label.style_label_lower_left:label.style_label_left
+// Coincident levels share one label at the exact price. Ignore hidden periods.
+f_names(v)=>str.trim((useDay and v==dh?"PDH ":"")+(useDay and v==dl?"PDL ":"")+(useWeek and v==wh?"PWH ":"")+(useWeek and v==wl?"PWL ":"")+(useMonth and v==mh?"PMH ":"")+(useMonth and v==ml?"PML ":""))
 fmt(v)=>str.tostring(v,syminfo.currency=="JPY"?"0.000":"0.00000")
 f_tag(n,v)=>tags=="Name"?n:tags=="Price"?fmt(v):n+" "+fmt(v)
-f_level(n,v,onFlag,col,weight,stroke,idx)=>var line ln=line.new(na,na,na,na,width=weight,style=stroke),var label lb=label.new(na,na,"",style=label.style_label_left,textcolor=color.white,size=sz),var box zone=box.new(na,na,na,na,border_width=0),enabled=drawOK and onFlag and not na(v),pull=enabled and visualOK and not stale and ((chartGap>0 and v<px) or (chartGap<0 and v>px)),paint=pull and tint?biasInk:col,y=enabled?v:float(na),start=math.max(0,bar_index-reach),pad=pull and radius>0?radius:float(na),lx0=endX,lx1=tags!="Off" and enabled and f_hit(idx,lx0,y)?lx0+stepX:lx0,lx2=tags!="Off" and enabled and f_hit(idx,lx1,y)?lx1+stepX:lx1,lx3=tags!="Off" and enabled and f_hit(idx,lx2,y)?lx2+stepX:lx2,lx4=tags!="Off" and enabled and f_hit(idx,lx3,y)?lx3+stepX:lx3,lx=tags!="Off" and enabled and f_hit(idx,lx4,y)?lx4+stepX:lx4,array.set(py,idx,enabled and tags!="Off"?y:float(na)),array.set(pxArr,idx,lx),line.set_xy1(ln,start,y),line.set_xy2(ln,lx,y),line.set_color(ln,paint),label.set_xy(lb,lx,tags=="Off"?float(na):y),label.set_text(lb,enabled and tags!="Off"?f_tag(n,v):""),label.set_color(lb,paint),box.set_lefttop(zone,start,y+pad),box.set_rightbottom(zone,lx,y-pad),box.set_bgcolor(zone,color.new(paint,86)),true
+f_level(n,v,onFlag,col,weight,stroke)=>var line ln=line.new(na,na,na,na,width=weight,style=stroke),var label lb=label.new(na,na,"",style=label.style_label_left,textcolor=color.white,size=sz),var box zone=box.new(na,na,na,na,border_width=0),enabled=drawOK and onFlag and not na(v),pull=enabled and visualOK and not stale and ((chartGap>0 and v<px) or (chartGap<0 and v>px)),paint=pull and tint?biasInk:col,y=enabled?v:float(na),start=math.max(0,bar_index-reach),pad=pull and radius>0?radius:float(na),names=f_names(v),mark=enabled and tags!="Off" and str.startswith(names,n),line.set_xy1(ln,start,y),line.set_xy2(ln,endX,y),line.set_color(ln,paint),label.set_xy(lb,endX,mark?y:float(na)),label.set_style(lb,f_style(v)),label.set_text(lb,mark?f_tag(names,v):""),label.set_color(lb,paint),box.set_lefttop(zone,start,y+pad),box.set_rightbottom(zone,endX,y-pad),box.set_bgcolor(zone,color.new(paint,86)),true
 plot(drawOK and useDay?dh:na,"PDH",display=display.data_window)
-drawPDH=barstate.islast and f_level("PDH",dh,useDay,dayInk,1,line.style_dashed,0)
+drawPDH=barstate.islast and f_level("PDH",dh,useDay,dayInk,1,line.style_dashed)
 plot(drawOK and useDay?dl:na,"PDL",display=display.data_window)
-drawPDL=barstate.islast and f_level("PDL",dl,useDay,dayInk,1,line.style_dashed,1)
+drawPDL=barstate.islast and f_level("PDL",dl,useDay,dayInk,1,line.style_dashed)
 plot(drawOK and useWeek?wh:na,"PWH",display=display.data_window)
-drawPWH=barstate.islast and f_level("PWH",wh,useWeek,weekInk,2,line.style_solid,2)
+drawPWH=barstate.islast and f_level("PWH",wh,useWeek,weekInk,2,line.style_solid)
 plot(drawOK and useWeek?wl:na,"PWL",display=display.data_window)
-drawPWL=barstate.islast and f_level("PWL",wl,useWeek,weekInk,2,line.style_solid,3)
+drawPWL=barstate.islast and f_level("PWL",wl,useWeek,weekInk,2,line.style_solid)
 plot(drawOK and useMonth?mh:na,"PMH",display=display.data_window)
-drawPMH=barstate.islast and f_level("PMH",mh,useMonth,monthInk,3,line.style_solid,4)
+drawPMH=barstate.islast and f_level("PMH",mh,useMonth,monthInk,3,line.style_solid)
 plot(drawOK and useMonth?ml:na,"PML",display=display.data_window)
-drawPML=barstate.islast and f_level("PML",ml,useMonth,monthInk,3,line.style_solid,5)
+drawPML=barstate.islast and f_level("PML",ml,useMonth,monthInk,3,line.style_solid)
 // Optional web handoff contains only scores and prices. No execution decisions.
 scores=f_fin(vAUD)+","+f_fin(vCAD)+","+f_fin(vEUR)+","+f_fin(vGBP)+","+f_fin(vJPY)+","+f_fin(vNZD)+","+f_fin(vUSD)
 exportRow="FXD2|"+broker+"|"+str.format_time(stamp,"yyyy-MM-dd","Asia/Manila")+"T"+str.format_time(stamp,"HH:mm","Asia/Manila")+"|"+syminfo.ticker+"|"+str.tostring(minGap)+"|"+scores+"|"+fmt(px)+"|"+fmt(dh)+"|"+fmt(dl)+"|"+fmt(wh)+"|"+fmt(wl)+"|"+fmt(mh)+"|"+fmt(ml)

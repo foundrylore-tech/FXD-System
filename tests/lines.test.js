@@ -38,7 +38,7 @@ test('Six prior levels use native periods and distinct drawing styles', () => {
       assert.ok(pine.includes(`plot(drawOK and use${word}?${value}:na,"${name}",display=display.data_window)`));
       const draw = pine.split('\n').find(l => l.startsWith('draw'+name+'='));
       assert.ok(draw.includes(`barstate.islast and f_level("${name}",${value},use${word},`));
-      assert.ok(draw.includes(`,${width},line.style_${style},`));
+      assert.ok(draw.includes(`,${width},line.style_${style})`));
     }
   }
 });
@@ -51,7 +51,7 @@ test('Only levels on the pullback side are highlighted and the zone is optional'
   assert.match(pine,/pad=pull and radius>0\?radius:float\(na\)/);
   assert.match(pine,/^rightReach=input.int\(12,/m);
   assert.match(pine,/endX=bar_index\+rightReach/);
-  assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\),box.set_rightbottom\(zone,lx,y-pad\)/);
+  assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\),box.set_rightbottom\(zone,endX,y-pad\)/);
 });
 
 // Translate just the fixed offsets from f_prior into array indices, using broker
@@ -225,4 +225,38 @@ test('NO BIAS keeps both boards visible once synced, while WAIT still hides them
     assert.equal(active.showP,['Both','Pairs'].includes(view));
     assert.equal(active.showS,['Both','Scores'].includes(view));
   }
+});
+
+test('Six lines and their labels use the same right endpoint even for adjacent prices',()=>{
+  assert.match(pine,/^endX=bar_index\+rightReach$/m);
+  assert.ok(pine.includes('line.set_xy2(ln,endX,y)'));
+  assert.ok(pine.includes('label.set_xy(lb,endX,mark?y:float(na))'));
+  assert.ok(pine.includes('label.set_style(lb,f_style(v))'));
+  assert.ok(pine.includes('label.set_text(lb,mark?f_tag(names,v):"")'));
+  const vm=require('node:vm');
+  const ctx=vm.createContext({
+    useDay:true,useWeek:true,useMonth:true,nearGap:0.001,
+    dh:1.5332,dl:1.528,wh:1.545,wl:1.5323,mh:1.55,ml:1.545,
+    str:{trim:s=>s.trim(),startswith:(s,n)=>s.startsWith(n)},
+    label:{style_label_upper_left:'upper',style_label_lower_left:'lower',style_label_left:'center'}
+  });
+  for (const name of ['f_near','f_neighbor','f_names','f_style']) {
+    const [sig,body]=pine.split('\n').find(l=>l.startsWith(name+'(')).split('=>');
+    const expr=body.replaceAll(' and ',' && ').replaceAll(' or ',' || ').replaceAll('not ','!');
+    vm.runInContext('function '+sig+'{return ('+expr+')}',ctx);
+  }
+  assert.equal(ctx.f_style(ctx.dh),'lower');
+  assert.equal(ctx.f_style(ctx.wl),'upper');
+  assert.equal(ctx.f_style(ctx.dl),'center');
+  const mark=pine.match(/,mark=(.*?),line.set_xy1/)[1].replaceAll(' and ',' && ');
+  const visible=vm.runInContext('(names,n,tags,enabled)=>'+mark,ctx);
+  const names=ctx.f_names(ctx.wh);
+  assert.equal(names,'PWH PML');
+  assert.ok(visible(names,'PWH','Name',true));
+  assert.ok(!visible(names,'PML','Name',true));
+  assert.ok(!visible(names,'PWH','Off',true));
+  assert.ok(!visible(names,'PWH','Name',false));
+  ctx.useWeek=false;
+  assert.equal(ctx.f_names(ctx.ml),'PML');
+  assert.equal(ctx.f_style(ctx.dh),'center');
 });
