@@ -19,26 +19,25 @@ test('One manual overlay exposes the full shortlist without trade planning filte
   assert.match(pine,/^showP=.*and basketOK$/m);
   assert.match(pine,/^drawOK=chartOK and allowed and clockOK$/m);
   assert.match(pine,/^fresh=ready and barstate.isrealtime and not live and not stale/m);
-  const pairs=[...pine.matchAll(/=f_pair\("([A-Z]+)",v(\w+),v(\w+),t(\w+),t(\w+)\)/g)];
-  assert.deepEqual(pairs.map(m=>m[1]),FXD.pairs);
-  for (const [,pair,a,b,x,y] of pairs) assert.deepEqual([a+b,x+y],[pair,pair]);
-  for (const [name,prefix] of [['longs','buy'],['shorts','sell'],['changes','ev']])
-    assert.ok(pine.includes(name+'='+FXD.pairs.map((_,i)=>prefix+i).join('+')));
+  assert.ok(pine.includes('for [i,n] in symbols'));
+  assert.ok(pine.includes('a=f_base(n), b=f_quote(n)'));
+  assert.ok(pine.includes('x=finals.get(a), y=finals.get(b)'));
+  assert.ok(pine.includes('g=f_gap(x,y)'));
+  assert.match(pine,/varip priorDir=array.new_float\(21,na\)/);
+  assert.match(pine,/if fresh\n +old=priorDir.get\(i\)[\s\S]*?priorDir.set\(i,d\)/);
 });
 
 test('Six prior levels use native periods and distinct drawing styles', () => {
   assert.equal((pine.match(/=f_prior\("/g) || []).length, 3);
   assert.equal((pine.match(/^plot\(/gm) || []).length, 6);
-  assert.match(pine,/f_level\(.+var line ln=line.new.+var label lb=label.new.+var box zone=box.new/);
+  assert.match(pine,/f_level\(.+?var line ln=line.new.+?var label lb=label.new.+?var box zone=box.new/s);
   for (const [unit, word, width, style] of [['D','Day',1,'dashed'],['W','Week',2,'solid'],['M','Month',3,'solid']]) {
     const u = unit.toLowerCase();
     assert.ok(pine.includes(`[${u}h,${u}l]=f_prior("1${unit}")`));
     for (const side of ['H','L']) {
       const name = 'P'+unit+side, value = u+side.toLowerCase();
       assert.ok(pine.includes(`plot(drawOK and use${word}?${value}:na,"${name}",display=display.data_window)`));
-      const draw = pine.split('\n').find(l => l.startsWith('draw'+name+'='));
-      assert.ok(draw.includes(`barstate.islast and f_level("${name}",${value},use${word},`));
-      assert.ok(draw.includes(`,${width},line.style_${style})`));
+      assert.ok(pine.includes('    f_level("'+name+'",'+value+',use'+word+','+word.toLowerCase()+'Ink,'+width+',line.style_'+style+')'));
     }
   }
 });
@@ -51,12 +50,12 @@ test('Only levels on the pullback side are highlighted and the zone is optional'
   assert.match(pine,/pad=pull and radius>0\?radius:float\(na\)/);
   assert.match(pine,/^rightReach=input.int\(12,/m);
   assert.match(pine,/endX=bar_index\+rightReach/);
-  assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\),box.set_rightbottom\(zone,endX,y-pad\)/);
+  assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\), box.set_rightbottom\(zone,endX,y-pad\)/);
 });
 
 // Translate just the fixed offsets from f_prior into array indices, using broker
 // candles with explicit start/end times. Never synthesize weekend bars.
-const range = pine.split('\n').find(l => l.startsWith('f_prior('));
+const range = pine.slice(pine.indexOf('f_prior('),pine.indexOf('[dh,dl]=f_prior'));
 function prior(bars, asOf) {
   const offsets = [...range.matchAll(/(high|low)\[(\d+)\]/g)];
   const i = bars.findIndex(b => b.start <= asOf && asOf < b.end);
@@ -99,23 +98,37 @@ test('The manual shortlist reproduces both reference cards, including pairs with
   const vm=require('node:vm');
   const rows=pine.split('\n');
   const ctx=vm.createContext({math:Math,int:Math.trunc,minGap:5},{codeGeneration:{strings:false,wasm:false}});
-  const names=['f_up','f_dn','f_code','f_p','f_m','f_pos','f_neg','f_mp','f_mn','f_onlyUp','f_onlyDn','f_side','f_pick','f_final','f_gap'];
+  const names=['f_p','f_m','f_pos','f_neg','f_mp','f_mn','f_onlyUp','f_onlyDn','f_side','f_pick','f_final','f_gap'];
   const translate=s=>s.replace(/\band\b/g,'&&').replace(/\bor\b/g,'||');
   for (const name of names) {
     const [sig,body]=rows.find(l=>l.startsWith(name+'(')).split('=>');
     vm.runInContext('function '+sig+'{return '+translate(body)+'}',ctx,{timeout:1000});
   }
-  const read=[...pine.matchAll(/^\[([a-z]{2})1,.+\]=f_read\("([A-Z]+)"\)/gm)];
-  const assignments=rows.filter(l=>/^[a-z]{3}[123] = f_code|^v[A-Z]{3} = f_final/.test(l));
+  const functions=['f_add','f_tally','f_base','f_quote'];
+  for(const name of functions){
+    const [sig,body]=rows.find(l=>l.startsWith(name+'(')).split('=>');
+    vm.runInContext('function '+sig+'{return '+body+'}',ctx);
+  }
+  ctx.str={substring:(s,a,b)=>s.substring(a,b)};
+  ctx.cc={indexof:c=>FXD.currencies.indexOf(c)};
+  const slots=Array(42).fill(0);
+  ctx.counts={get:i=>slots[i],set:(i,n)=>slots[i]=n};
+  const compute=new vm.Script(rows.filter(l=>l.startsWith('    a=counts.')||l.startsWith('    value=f_final')).join('\n'));
   for(const card of require('./cards.json')){
-    for(const [,alias,pair] of read)
-      card.votes[pair].forEach((v,i)=>{ctx[alias+(i+1)]=v;});
-    vm.runInContext(assignments.join('\n'),ctx,{timeout:1000});
-    for (const c of FXD.currencies)
-      assert.equal(ctx['v'+c],card.final[c]==='i'?99:card.final[c]);
+    slots.fill(0);
+    for(const pair of FXD.pairs)
+      card.votes[pair].forEach((v,j)=>ctx.f_tally(ctx.f_base(pair),ctx.f_quote(pair),j,v));
+    const finals=[];
+    for (const [i,c] of FXD.currencies.entries()) {
+      ctx.i=i;
+      compute.runInContext(ctx);
+      assert.deepEqual([ctx.a,ctx.b,ctx.c],card.raw[c]);
+      assert.equal(ctx.value,card.final[c]==='i'?99:card.final[c]);
+      finals.push(ctx.value);
+    }
     const gaps={};
     for(const pair of FXD.pairs){
-      const gap=ctx.f_gap(ctx['v'+pair.slice(0,3)],ctx['v'+pair.slice(3)]);
+      const gap=ctx.f_gap(finals[ctx.f_base(pair)],finals[ctx.f_quote(pair)]);
       if(gap) gaps[pair]=gap;
     }
     assert.deepEqual(gaps,card.gaps);
@@ -136,10 +149,7 @@ test('H1 selection uses matching close across mixed update timing, never a parti
   assert.match(pine,/\[ct,pt\]=request\.security\(broker\+":EURUSD","60",\[time_close,time_close\[1\]\]/);
   assert.ok(pine.includes('both=f_at(v,p,t,u,stamp,live)'));
   assert.match(pine,/^stamp=prev\?pt:ct$/m);
-  const aliases=[...pine.matchAll(/^\[([a-z]{2}1),.+\]=f_read\("([A-Z]+)"\)/gm)];
-  const slots=pine.split('\n').find(l=>l.startsWith('slotVotes='));
-  assert.deepEqual([...slots.matchAll(/f_missing\((\w+)\)/g)].map(m=>m[1]),aliases.map(x=>x[1]));
-  assert.ok(pine.includes('miss=array.sum(slotVotes)'));
+  assert.match(pine,/if na\(both\)\s+miss\+=1\s+missingPair:=miss==1\?pair:missingPair\s+continue/);
   const bars=FXD.pairs.map((_,i)=>i%2?[999,i,close+h,close]:[i,888,close,close-h]);
   assert.deepEqual(bars.map(row=>at(...row,close,false)),FXD.pairs.map((_,i)=>i));
   assert.equal(at(1,2,close-h,close-2*h,close,false),null);
@@ -154,7 +164,10 @@ test('Every chart pair reads its own basket scores across all FINAL values and t
   const rows=pine.split('\n');
   const ctx=vm.createContext({math:Math,allowed:true,basketOK:true,syminfo:{},
     str:{substring:(s,a,b)=>s.substring(a,b)},minGap:5});
-  for (const name of ['score','f_gap']) {
+  ctx.cc={indexof:c=>FXD.currencies.indexOf(c)};
+  const values=[];
+  ctx.finals={get:i=>values[i]};
+  for (const name of ['f_base','f_quote','f_gap']) {
     const [sig,body]=rows.find(l=>l.startsWith(name+'(')).split('=>');
     vm.runInContext('function '+sig+'{return '+body.replaceAll(' and ',' && ')+'}',ctx);
   }
@@ -164,7 +177,7 @@ test('Every chart pair reads its own basket scores across all FINAL values and t
     const text=FXD.currencies.map((c,i)=>c+' '+((i&bit)?a:b)).join('\n');
     const scores=FXD.calculate('final',text,gap);
     ctx.minGap=gap;
-    for (const [code,{value}] of Object.entries(scores.scores)) ctx['v'+code]=value==='i'?99:value;
+    for (const [code,{value}] of Object.entries(scores.scores)) values[FXD.currencies.indexOf(code)]=value==='i'?99:value;
     for(const pair of FXD.pairs) {
       ctx.syminfo.ticker=pair;
       program.runInContext(ctx);
@@ -183,8 +196,7 @@ function overlayState(overrides) {
     na:v=>v==null,...overrides};
   const lines=pine.split('\n');
   const expressions=lines.filter(l=>/^(sameFeed|src|basketOK|visualOK|ready|noBias|showBias|levelsOK|status|showS|showP|drawOK)=/.test(l));
-  const level=lines.find(l=>l.startsWith('f_level('));
-  expressions.push(level.match(/,(enabled=.*?),paint=/)[1]);
+  expressions.push(...lines.filter(l=>/^    (enabled|pull)=/.test(l)));
   vm.runInNewContext(expressions.join('\n').replaceAll(' and ',' && ').replaceAll(' or ',' || ').replaceAll('not ','!'),inputs);
   return inputs;
 }
@@ -210,9 +222,11 @@ test('Mixed-feed charts retain selected-broker levels and tint without unlocking
 
 test('NO BIAS keeps both boards visible once synced, while WAIT still hides them',()=>{
   assert.match(pine,/biasText=showBias\?f_dir\(chartGap\)\+" "\+str.tostring\(math.abs\(chartGap\)\):noBias\?"NO BIAS":"-"/);
-  assert.match(pine,/^table.cell\(board,1,0,status,tooltip=noBias\?skipText\+" \| "\+feedHint:feedHint/m);
-  assert.match(pine,/^table.cell\(board,1,1,biasText,bgcolor=biasInk/m);
-  assert.match(pine,/^f_col.*showP\?.*bgcolor=showP\?bg:clearBg/m);
+  assert.match(pine,/^    table.cell\(board,1,0,status,tooltip=noBias\?skipText\+" \| "\+feedHint:feedHint/m);
+  assert.match(pine,/^    table.cell\(board,1,1,biasText,bgcolor=biasInk/m);
+  assert.doesNotMatch(pine,/\bf_col\b/);
+  assert.match(pine,/if showP\n +buys="BUY +Gap TF".*longs.*\n +sells="SELL +Gap TF".*shorts.*\n +table.cell\(watch,0,0,buys,.*\n +table.cell\(watch,1,0,sells,/);
+  assert.ok(pine.includes('table.clear(watch,0,0,1,0)'));
   for (const view of ['Both','Scores','Pairs','Chart only']) {
     const s=overlayState({chartGap:0,view});
     assert.ok(s.noBias && s.enabled && !s.pull);
@@ -248,7 +262,7 @@ test('Six lines and their labels use the same right endpoint even for adjacent p
   assert.equal(ctx.f_style(ctx.dh),'lower');
   assert.equal(ctx.f_style(ctx.wl),'upper');
   assert.equal(ctx.f_style(ctx.dl),'center');
-  const mark=pine.match(/,mark=(.*?),line.set_xy1/)[1].replaceAll(' and ',' && ');
+  const mark=pine.match(/, mark=(.*)$/m)[1].replaceAll(' and ',' && ');
   const visible=vm.runInContext('(names,n,tags,enabled)=>'+mark,ctx);
   const names=ctx.f_names(ctx.wh);
   assert.equal(names,'PWH PML');
@@ -259,4 +273,39 @@ test('Six lines and their labels use the same right endpoint even for adjacent p
   ctx.useWeek=false;
   assert.equal(ctx.f_names(ctx.ml),'PML');
   assert.equal(ctx.f_style(ctx.dh),'center');
+});
+
+// Replay the Pine list and event expressions with per-pair memory across H1 closes.
+test('An unbiased chart keeps other pairs and preview never consumes an H1 change',()=>{
+  const vm=require('node:vm');
+  const lines=pine.split('\n');
+  const previous=Array(21).fill(null);
+  const ctx=vm.createContext({
+    math:Math,na:x=>x==null,minGap:5,syminfo:{ticker:'AUDUSD'},str:{tostring:String,substring:(s,a,b)=>s.substring(a,b)},
+    cc:{indexof:c=>FXD.currencies.indexOf(c)},frames:{get:i=>0},
+    priorDir:{get:i=>previous[i],set:(i,d)=>previous[i]=d}
+  });
+  for(const name of ['f_base','f_quote','f_gap','f_dir','f_tfName','f_ptf']){
+    const [sig,body]=lines.find(l=>l.startsWith(name+'(')).split('=>');
+    vm.runInContext('function '+sig+'{return '+body.replaceAll(' and ',' && ')+'}',ctx);
+  }
+  const list=pine.split('for [i,n] in symbols\n')[1].split('lastStamp:=')[0];
+  const body=list.replace('if fresh','if (fresh) {').replace('if not na(old) and d!=old','if (!na(old) && d!=old)');
+  const runPair=new vm.Script(body+'\n}');
+  function tick(aud,fresh=true){
+    const scores={AUD:aud,EUR:-5};
+    ctx.finals={get:i=>scores[FXD.currencies[i]]||0};
+    Object.assign(ctx,{fresh,longs:'',shorts:'',changes:''});
+    FXD.pairs.forEach((n,i)=>{Object.assign(ctx,{n,i});runPair.runInContext(ctx);});
+    return ctx;
+  }
+  assert.equal(tick(6).changes,'');
+  assert.match(ctx.longs,/>AUDUSD +6 D1/);
+  assert.equal(tick(-6,false).changes,'');
+  assert.match(tick(-6).changes,/FLIP SELL >AUDUSD/);
+  assert.match(tick(0).changes,/REMOVED SELL AUDUSD/);
+  assert.doesNotMatch(ctx.longs+ctx.shorts,/AUDUSD/);
+  assert.match(ctx.shorts,/EURUSD +5 D1/);
+  assert.equal(tick(0).changes,'');
+  assert.match(tick(5).changes,/NEW BUY >AUDUSD/);
 });

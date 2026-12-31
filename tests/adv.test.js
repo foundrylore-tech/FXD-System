@@ -12,10 +12,25 @@ test('Android and Pine copies are complete and keep ADV disabled by default',()=
   assert.match(live,/adv=showAdv\?f_digits\(0\)/);
   assert.match(live,/basic=f_digits\(1\)/);
   assert.match(live,/f_chart\(\)=>.*f_levels\(1\)/);
-  assert.match(live,/x=both%1000,y=int\(both\/1000\)/);
+  assert.match(live,/digits=j<3\?both%1000:int\(both\/1000\)/);
   assert.match(live,/\[packed,packed\[1\],time_close,time_close\[1\]\]/);
   assert.match(live,/END FXD BIAS \+ LINES\s*$/);
-  assert.doesNotMatch(live,/^[ \t]/m);
+  assert.doesNotMatch(live,/\t|\bf_col\b/);
+  const functions=new Set();
+  let last='';
+  for (const line of live.trimEnd().split('\n')){
+    const code=line.trimStart();
+    if(!code || code.startsWith('//')) continue;
+    const indent=line.length-code.length;
+    const prior=last.length-last.trimStart().length;
+    assert.equal(indent%4,0,line);
+    if (/=>$|^\s*(?:if |for |else$)/.test(last)) assert.equal(indent,prior+4,line);
+    else assert.ok(indent<=prior,line);
+    const decl=line.match(/^(f_\w+)\(([^)]*)\)\s*=>/);
+    if(decl) functions.add(decl[1]);
+    for(const [,name] of code.matchAll(/\b(f_\w+)\(/g)) assert.ok(functions.has(name),name);
+    last=line;
+  }
   for(const line of live.split('\n')) {
     const stack=[];
     for(const c of line.replace(/"[^"]*"/g,'').replace(/\/\/.*/,'')) {
@@ -40,17 +55,34 @@ test('Packing preserves all 27 BASIC triplets with ADV on, off or unavailable',(
 });
 
 test('All 42 count rows use six signed contributions from their own timeframe',()=>{
-  const alias=new Map([...live.matchAll(/^\[([a-z]{2})1,.+\]=f_read\("([A-Z]+)"\)/gm)].map(m=>[m[2],m[1]]));
-  assert.deepEqual([...alias.keys()],FXD.pairs);
-  for(const c of FXD.currencies) {
-    const code=c.toLowerCase();
-    for(let i=1;i<=6;i++) {
-      const row=live.split('\n').find(l=>l.startsWith(code+i+' = f_code('));
-      const expected=FXD.pairs.filter(p=>p.includes(c)).map(p=>(p.startsWith(c)?'':'-')+alias.get(p)+i);
-      assert.deepEqual(row.split('(')[1].slice(0,-1).split(', ' ).sort(),expected.sort());
+  assert.deepEqual(live.match(/var symbols=str.split\("([^"]+)"/)[1].split(' '),FXD.pairs);
+  assert.deepEqual(live.match(/var cc=str.split\("([^"]+)"/)[1].split(' '),FXD.currencies);
+  assert.ok(live.includes('for pair in symbols'));
+  assert.ok(live.includes('request.security(broker+":"+pair,"60",f_pack()'));
+  assert.ok(live.includes('for j=0 to (advOK?5:2)'));
+  assert.ok(live.includes('f_tally(a,b,j,digit-1)'));
+  assert.ok(live.includes('f_counts(n,i*6+3)'));
+  const vm=require('node:vm');
+  const expr=name=>live.split('\n').find(l=>l.trim().startsWith(name+'=')).split('=').slice(1).join('=');
+  const counts=Array(42).fill(0);
+  const ctx=vm.createContext({int:Math.trunc,counts:{get:i=>counts[i],set:(i,n)=>counts[i]=n}});
+  for(const name of ['f_add','f_tally']){
+    const [sig,body]=live.split('\n').find(l=>l.startsWith(name+'(')).split('=>');
+    vm.runInContext('function '+sig+'{'+body+'}',ctx);
+  }
+  const tally=vm.runInContext('(a,b,j,both)=>{const digits='+expr('digits')+', digit='+expr('digit')+'; f_tally(a,b,j,digit-1)}',ctx);
+  for(const [i,pair] of FXD.pairs.entries()) {
+    const a=FXD.currencies.indexOf(pair.slice(0,3)), b=FXD.currencies.indexOf(pair.slice(3));
+    for(let j=0;j<6;j++)for(const vote of [-1,0,1]){
+      counts.fill(0);
+      const power=[2,1,0,5,4,3][j];
+      const packed=111111+vote*10**power;
+      for(let k=0;k<6;k++) tally(a,b,k,packed);
+      const expected=Array(42).fill(0);
+      expected[6*a+j]=vote===1?10:vote===-1?1:0;
+      expected[6*b+j]=vote===1?1:vote===-1?10:0;
+      assert.deepEqual(counts,expected,pair+' '+j);
     }
-    assert.ok(live.includes('v'+c+' = f_final('+[1,2,3].map(i=>code+i).join(', ')+')'));
-    assert.ok(live.includes('"'+c+'",'+[4,5,6].map(i=>code+i).join(',')+')'));
   }
 });
 

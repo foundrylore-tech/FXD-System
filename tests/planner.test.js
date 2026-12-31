@@ -76,12 +76,14 @@ test('Pending watch distinguishes loss of bias, flip, feed and time changes',()=
 
 test('Manual chart exports an FXD2 snapshot without a trade recommendation',()=>{
   const pine=fs.readFileSync(require.resolve('../pinescript/fxd_bias_lines.pine'),'utf8');
-  assert.match(pine,/scores=f_fin\(vAUD\).*f_fin\(vCAD\).*f_fin\(vEUR\).*f_fin\(vGBP\).*f_fin\(vJPY\).*f_fin\(vNZD\).*f_fin\(vUSD\)/);
+  assert.ok(pine.includes('var cc=str.split("AUD CAD EUR GBP JPY NZD USD"," ")'));
+  assert.match(pine,/for i=0 to 6[\s\S]*?values.push\(f_fin\(value\)\)/);
+  assert.ok(pine.includes('scores=values.join(",")'));
   const line=pine.split('\n').find(l=>l.startsWith('exportRow='));
   assert.match(line,/^exportRow="FXD2\|"\+broker.*syminfo.ticker.*str.tostring\(minGap\).*scores/);
   assert.deepEqual([...line.matchAll(/fmt\((\w+)\)/g)].map(m=>m[1]),['px','dh','dl','wh','wl','mh','ml']);
   assert.match(pine,/canExport=.*ready and not stale and levelsOK and prev and barstate.isrealtime and timeframe.period=="60"/);
-  assert.match(pine,/lastExport:=exported\?stamp:lastExport/);
+  assert.match(pine,/if canExport\s+alert\(exportRow,alert.freq_all\)\s+lastExport:=stamp/);
 });
 
 test('Paste → plan → guarded size → pending → journal → revised bias',t=>{
