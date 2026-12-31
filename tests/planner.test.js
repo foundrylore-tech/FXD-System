@@ -74,32 +74,14 @@ test('Pending watch distinguishes loss of bias, flip, feed and time changes',()=
   assert.equal(monitor({...t,status:'Open'},m),'');
 });
 
-test('Pine mobile copy, 21 synchronized closed votes, six prior ranges and clean panel',()=>{
-  const read = name=>fs.readFileSync(require.resolve('../pinescript/'+name),'utf8');
-  const pine = read('fxd_planner.pine'), live = read('fxd_live.pine');
-  assert.equal(pine,read('FXD-Trade-Planner-v1.txt'));
-  assert.doesNotMatch(pine,/^[ \t]|label\.new|strategy\./m);
-  assert.match(pine,/\/\/ END FXD TRADE PLANNER V1\n$/);
-  assert.deepEqual([...pine.matchAll(/=f_read\("([A-Z]+)"\)/g)].map(x=>x[1]),FXD.pairs);
-  // Specialize Live's new shared helper to BASIC (zero-based offsets 1 and 2).
-  const basic = live.replaceAll(',simple int first','').replaceAll('(simple int first)','()')
-    .replaceAll('Key,first)', 'Key)').replaceAll(',first+1)', ',2)').replaceAll(',first)', ',1)');
-  for (const l of basic.split('\n').filter(s=>/^(f_range|f_levels|f_gap|f_pick|f_final|[a-z]{3}[123] = f_code|v[A-Z]{3} = )/.test(s)))
-    assert.ok(pine.includes(l),l);
-  assert.ok(live.includes('basic=f_digits(1)'));
-  assert.match(pine,/\[v\[1\],time_close,time_close\[1\]\]/);
-  assert.match(pine,/\[high\[1\],low\[1\],time,time_close\]/);
-  assert.match(pine,/t==ct and u==stamp/);
-  assert.match(pine,/nearest\(sign,entry,500\)/);
-  for (const l of pine.split('\n')) {
-    const stack=[];
-    for (const c of l.replace(/"[^"]*"/g,'').replace(/\/\/.*/,'')) {
-      if ('(['.includes(c)) stack.push(c);
-      if (')]'.includes(c)) assert.equal(stack.pop(),c===')'?'(':'[',l);
-      assert.notEqual(c,'"');
-    }
-    assert.equal(stack.length,0,l);
-  }
+test('Manual chart exports an FXD2 snapshot without a trade recommendation',()=>{
+  const pine=fs.readFileSync(require.resolve('../pinescript/fxd_bias_lines.pine'),'utf8');
+  assert.match(pine,/scores=f_fin\(vAUD\).*f_fin\(vCAD\).*f_fin\(vEUR\).*f_fin\(vGBP\).*f_fin\(vJPY\).*f_fin\(vNZD\).*f_fin\(vUSD\)/);
+  const line=pine.split('\n').find(l=>l.startsWith('exportRow='));
+  assert.match(line,/^exportRow="FXD2\|"\+broker.*syminfo.ticker.*str.tostring\(minGap\).*scores/);
+  assert.deepEqual([...line.matchAll(/fmt\((\w+)\)/g)].map(m=>m[1]),['px','dh','dl','wh','wl','mh','ml']);
+  assert.match(pine,/canExport=.*ready and not stale and levelsOK and prev and barstate.isrealtime and timeframe.period=="60"/);
+  assert.match(pine,/lastExport:=exported\?stamp:lastExport/);
 });
 
 test('Paste → plan → guarded size → pending → journal → revised bias',t=>{

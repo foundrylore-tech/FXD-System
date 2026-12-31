@@ -50,7 +50,7 @@
     const line = text.trim().split(/\r?\n/).find(x => x.startsWith('FXD2|'));
     const a = line?.trim().split('|');
     if (a?.length !== 13 || !FXD.pairs.includes(a[3]) || !/^(?:[5-9]|1[0-2])$/.test(a[4]))
-      throw Error('Paste a complete FXD2 alert from Trade Planner.');
+      throw Error('Paste a complete FXD2 hourly export from FXD Bias + Lines.');
     const [,feed,at,symbol,threshold,scores,...prices] = a;
     const parts = scores.split(',');
     if (parts.length !== 7 || !parts.every(x=>/^(?:i|[+-]?[0-6])$/.test(x))) throw Error('Invalid FINAL values.');

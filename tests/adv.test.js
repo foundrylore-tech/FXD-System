@@ -4,30 +4,26 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const FXD=require('../js/fxd');
 const read=name=>readFileSync(require.resolve('../pinescript/'+name),'utf8');
-const live=read('fxd_live.pine');
-const audit=read('FXD-Lines-Audit-v2.txt');
+const live=read('fxd_bias_lines.pine');
 
-test('Android scripts are complete and keep ADV disabled by default',()=>{
-  assert.equal(live,read('FXD-Live-v1.2.txt'));
+test('Android and Pine copies are complete and keep ADV disabled by default',()=>{
+  assert.equal(live,read('FXD-Bias-Lines.txt'));
   assert.match(live,/showAdv=input.bool\(false,/);
   assert.match(live,/adv=showAdv\?f_digits\(0\)/);
   assert.match(live,/basic=f_digits\(1\)/);
   assert.match(live,/f_chart\(\)=>.*f_levels\(1\)/);
   assert.match(live,/x=both%1000,y=int\(both\/1000\)/);
   assert.match(live,/\[packed,packed\[1\],time_close,time_close\[1\]\]/);
-  assert.match(live,/END FXD LIVE V1.2\s*$/);
-  assert.match(audit,/END FXD LINES AUDIT V2\s*$/);
-  for(const src of [live,audit]) {
-    assert.doesNotMatch(src,/^[ \t]/m);
-    for(const line of src.split('\n')) {
-      const stack=[];
-      for(const s of line.replace(/"[^"]*"/g,'').replace(/\/\/.*/,'')) {
-        if ('(['.includes(s)) stack.push(s);
-        if (')]'.includes(s)) assert.equal(stack.pop(),s===')'?'(':'[',line);
-        assert.notEqual(s,'"');
-      }
-      assert.equal(stack.length,0,line);
+  assert.match(live,/END FXD BIAS \+ LINES\s*$/);
+  assert.doesNotMatch(live,/^[ \t]/m);
+  for(const line of live.split('\n')) {
+    const stack=[];
+    for(const c of line.replace(/"[^"]*"/g,'').replace(/\/\/.*/,'')) {
+      if ('(['.includes(c)) stack.push(c);
+      if (')]'.includes(c)) assert.equal(stack.pop(),c===')'?'(':'[',line);
+      assert.notEqual(c,'"');
     }
+    assert.equal(stack.length,0,line);
   }
 });
 
@@ -65,7 +61,15 @@ const ranges={
   EURJPY:[[122.02,120.98,122.50,121.06,122.65,119.99],[122.09,121.73,122.46,121.19,121.30,119.25]],
   GBPJPY:[[144.19,142.27,143.64,141.17,147.95,140.84],[144.36,142.43,146.80,141.98,141.84,139.32]]
 };
-const rows=[...audit.matchAll(/=f_audit\(\d,"([A-Z]+)",d\w+,array.from\(([^)]+)\),(\d),([\d.]+)\)/g)];
+// Keep the original readings as test data only, separate from the chart.
+const refs={
+  EURUSD:[1.127, 1.12497, 1.11639, 1.10604, 1.09633],
+  AUDCAD:[0.91508, 0.91414, 0.91122, 0.9064, 0.90588, 0.89779, 0.8889],
+  EURAUD:[1.63141, 1.60717, 1.60232, 1.59657],
+  AUDJPY:[76.545, 76.323, 75.673, 75.376, 73.826],
+  EURJPY:[122.65, 122.504, 122.023, 121.064, 120.987, 119.992],
+  GBPJPY:[148.873, 147.959, 144.19, 143.644, 142.289, 141.163, 140.834],
+};
 function matches(ref,levels,pips){
   const available=[...new Set(levels)].sort((a,b)=>b-a);
   return ref.filter(x=>{
@@ -76,14 +80,8 @@ function matches(ref,levels,pips){
   }).length;
 }
 test('34 screenshot levels, one-to-one matching and independent JPY subset sensitivity',()=>{
-  assert.equal(rows.length,6);
-  const refs={};
-  for(const [,pair,values,n,pip] of rows){
-    const r=refs[pair]=values.split(',').map(Number).filter(Boolean);
-    assert.equal(r.length,+n);
-    assert.deepEqual(r,[...new Set(r)].sort((a,b)=>b-a));
-    assert.equal(+pip,pair.endsWith('JPY')?0.01:0.0001);
-  }
+  assert.equal(Object.keys(refs).length,6);
+  for(const r of Object.values(refs)) assert.deepEqual(r,[...new Set(r)].sort((a,b)=>b-a));
   assert.equal(Object.values(refs).flat().length,34);
   assert.equal(matches([76.545,76.54],[76.54,76.54],2),1);
   const totals=tol=>[0,1].map(i=>Object.keys(ranges).reduce((sum,k)=>sum+matches(refs[k],ranges[k][i],tol),0));

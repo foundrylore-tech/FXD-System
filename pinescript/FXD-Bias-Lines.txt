@@ -1,24 +1,39 @@
 //@version=6
-indicator("FXD Live v1.2 | Currency strength",shorttitle="FXD Live",overlay=true,dynamic_requests=true,calc_bars_count=120,max_boxes_count=3)
+indicator("FXD Bias + Lines | Manual review",shorttitle="FXD Map",overlay=true,dynamic_requests=true,calc_bars_count=120,max_boxes_count=9,max_lines_count=6,max_labels_count=6)
 mode=input.string("Confirmed H1","Scoring",options=["Confirmed H1","Live Preview"],tooltip="Confirmed uses the previous H1 after the new hour opens. Live can change and does not send alerts.")
 minGap=input.int(5,"Minimum gap",minval=5,maxval=12)
-view=input.string("Both","Dashboard",options=["Both","Scores","Pairs"])
+view=input.string("Pairs","Dashboard",options=["Pairs","Both","Scores","Chart only"],tooltip="Pairs shows both watchlists and the chart bias. Both adds all seven currencies. Chart only keeps the current pair.")
 showAdv=input.bool(false,"Show ADV 1+2 (experimental)",tooltip="Choose Scores or Both. Raw counts only. Reuses the selected price and the two most recent completed periods. FINAL, alerts and boxes still use 2+3.")
 side=input.string("Left","Pair list",options=["Right","Left"])
 sizeIn=input.string("Small","Font",options=["Tiny","Small","Normal"])
-showM=input.bool(true,"Monthly box / D1")
-showW=input.bool(true,"Weekly box / H4")
-showD=input.bool(true,"Daily box / H1")
+showM=input.bool(false,"Monthly box / D1")
+showW=input.bool(false,"Weekly box / H4")
+showD=input.bool(false,"Daily box / H1")
 span=input.int(60,"Box width in chart bars",minval=5,maxval=300)
 live=mode=="Live Preview"
 sz=sizeIn=="Tiny"?size.tiny:sizeIn=="Small"?size.small:size.normal
-broker=input.string("OANDA","Data feed",options=["OANDA","FX","FX_IDC","PEPPERSTONE"],tooltip="Used for all 21 pairs and the boxes, whatever feed the chart symbol uses.")
+broker=input.string("OANDA","Data feed",options=["OANDA","FX","FX_IDC","PEPPERSTONE"],tooltip="Match the broker on the chart. The same feed is used for all 21 pairs and levels.")
+useDay=input.bool(true,"Day",inline="D",group="Pullback levels")
+dayInk=input.color(#5086CF,"",inline="D",group="Pullback levels")
+useWeek=input.bool(true,"Week",inline="W",group="Pullback levels")
+weekInk=input.color(#376EDD,"",inline="W",group="Pullback levels")
+useMonth=input.bool(true,"Month",inline="M",group="Pullback levels")
+monthInk=input.color(#8050CD,"",inline="M",group="Pullback levels")
+tags=input.string("Name","Line labels",options=["Name","Name + price","Price","Off"],group="Pullback levels")
+reach=input.int(80,"Line length in bars",minval=30,maxval=500,group="Pullback levels")
+tint=input.bool(true,"Highlight pullback side",tooltip="Green below a BUY reference close. Red above a SELL reference close. Other levels retain period colors.",group="Pullback levels")
+widthPips=input.float(0,"Zone radius in pips",minval=0,maxval=100,step=0.5,tooltip="Optional visual margin on each side of highlighted levels. Zero shows lines only. No effect on scores or alerts.",group="Pullback levels")
+notify=input.string("Bias changes","Alerts",options=["Bias changes","Hourly export","Off"],tooltip="Use Confirmed H1. Hourly export sends FXD2 data for optional web import on a 1H chart.")
+symbols=array.from("AUDCAD","AUDJPY","AUDNZD","AUDUSD","CADJPY","EURAUD","EURCAD","EURGBP","EURJPY","EURNZD","EURUSD","GBPAUD","GBPCAD","GBPJPY","GBPNZD","GBPUSD","NZDCAD","NZDJPY","NZDUSD","USDCAD","USDJPY")
+allowed=array.includes(symbols,syminfo.ticker)
+sameFeed=syminfo.prefix==broker
+src=broker+":"+syminfo.ticker
 chartOK=chart.is_standard and syminfo.type=="forex" and (timeframe.period=="60" or timeframe.period=="240" or timeframe.period=="1D")
 // Build every range from the requested broker's H1 bars. Skip first partial period.
 f_range(k,simple int first)=>turn=not na(k[1]) and k!=k[1],var float h=na,var float l=na,h:=turn or na(h)?high:math.max(h,high),l:=turn or na(l)?low:math.min(l,low),full=not na(ta.valuewhen(turn,time,3)),hi=math.max(ta.valuewhen(turn,h[1],first),ta.valuewhen(turn,h[1],first+1)),lo=math.min(ta.valuewhen(turn,l[1],first),ta.valuewhen(turn,l[1],first+1)),[full?hi:na,full?lo:na]
 f_levels(simple int first)=>dayKey=time_tradingday,monthKey=year(dayKey,"UTC")*12+month(dayKey,"UTC"),weekKey=int(math.floor((dayKey+259200000)/604800000.0)),[mh,ml]=f_range(monthKey,first),[wh,wl]=f_range(weekKey,first),[dh,dl]=f_range(dayKey,first),[mh,ml,wh,wl,dh,dl]
-f_chart()=>[a,b,c,d,e,f]=f_levels(1),[time_close,time_close[1],a,b,c,d,e,f,a[1],b[1],c[1],d[1],e[1],f[1]]
-[ct,pt,mh0,ml0,wh0,wl0,dh0,dl0,mh1,ml1,wh1,wl1,dh1,dl1]=request.security(broker+":"+syminfo.ticker,"60",f_chart(),lookahead=barmerge.lookahead_off,calc_bars_count=3000)
+f_chart()=>[a,b,c,d,e,f]=f_levels(1),[time_close,time_close[1],close,close[1],a,b,c,d,e,f,a[1],b[1],c[1],d[1],e[1],f[1]]
+[ct,pt,px0,px1,mh0,ml0,wh0,wl0,dh0,dl0,mh1,ml1,wh1,wl1,dh1,dl1]=request.security(src,"60",f_chart(),ignore_invalid_symbol=true,lookahead=barmerge.lookahead_off,calc_bars_count=3000)
 prev=not live and ct>timenow
 stamp=prev?pt:ct
 f_vote(h,l)=>na(close) or na(h) or na(l)?int(na):close>h?2:close<l?0:1
@@ -51,7 +66,10 @@ f_missing(x)=>na(x)?1:0
 miss=f_missing(ac1)+f_missing(aj1)+f_missing(an1)+f_missing(au1)+f_missing(cj1)+f_missing(ea1)+f_missing(ec1)+f_missing(eg1)+f_missing(ej1)+f_missing(en1)+f_missing(eu1)+f_missing(ga1)+f_missing(gc1)+f_missing(gj1)+f_missing(gn1)+f_missing(gu1)+f_missing(nc1)+f_missing(nj1)+f_missing(nu1)+f_missing(uc1)+f_missing(uj1)
 advMiss=f_missing(ac4)+f_missing(aj4)+f_missing(an4)+f_missing(au4)+f_missing(cj4)+f_missing(ea4)+f_missing(ec4)+f_missing(eg4)+f_missing(ej4)+f_missing(en4)+f_missing(eu4)+f_missing(ga4)+f_missing(gc4)+f_missing(gj4)+f_missing(gn4)+f_missing(gu4)+f_missing(nc4)+f_missing(nj4)+f_missing(nu4)+f_missing(uc4)+f_missing(uj4)
 clockOK=not na(stamp) and ct>time and ct<=time_close and (not barstate.isrealtime or (ct>=timenow-5000 and ct<=timenow+3600000))
-ready=chartOK and clockOK and miss==0
+px=prev?px1:px0
+continuous=not prev or ct-pt==3600000
+ready=chartOK and allowed and sameFeed and clockOK and continuous and miss==0 and px>0
+stale=not live and timenow-stamp>=3600000
 f_up(s) => s == 1 ? 1 : 0
 f_dn(s) => s == -1 ? 1 : 0
 f_code(a, b, c, d, e, f) => 10 * (f_up(a) + f_up(b) + f_up(c) + f_up(d) + f_up(e) + f_up(f)) + f_dn(a) + f_dn(b) + f_dn(c) + f_dn(d) + f_dn(e) + f_dn(f)
@@ -131,9 +149,9 @@ f_tfName(i)=>i==0?"D1":i==1?"H4":i==2?"H1":"-"
 f_gap(a,b)=>a!=99 and b!=99 and math.abs(a-b)>=minGap and math.max(math.abs(a),math.abs(b))>=4?a-b:0
 f_ptf(a,b,x,y)=>math.abs(a)>math.abs(b)?x:math.abs(b)>math.abs(a)?y:math.min(x,y)
 varip int lastStamp=na
-fresh=ready and barstate.isrealtime and not live and (na(lastStamp) or stamp>lastStamp)
+fresh=ready and barstate.isrealtime and not live and not stale and (na(lastStamp) or stamp>lastStamp)
 f_dir(d)=>d>0?"BUY":d<0?"SELL":"OFF"
-f_pair(n,a,b,x,y)=>g=f_gap(a,b),d=math.sign(g),varip float old=na,item=n+" "+(math.abs(g)<10?" ":"")+str.tostring(math.abs(g))+" "+f_tfName(f_ptf(a,b,x,y)),ev=fresh and not na(old) and d!=old?"\n"+(d==0?"REMOVED "+f_dir(old)+" "+n:(old==0?"NEW ":"FLIP ")+f_dir(d)+" "+item):"",old:=fresh?d:old,[g>0?"\n"+item:"",g<0?"\n"+item:"",ev]
+f_pair(n,a,b,x,y)=>g=f_gap(a,b),d=math.sign(g),varip float old=na,item=(n==syminfo.ticker?">":" ")+n+" "+(math.abs(g)<10?" ":"")+str.tostring(math.abs(g))+" "+f_tfName(f_ptf(a,b,x,y)),ev=fresh and not na(old) and d!=old?"\n"+(d==0?"REMOVED "+f_dir(old)+" "+n:(old==0?"NEW ":"FLIP ")+f_dir(d)+" "+item):"",old:=fresh?d:old,[g>0?"\n"+item:"",g<0?"\n"+item:"",ev]
 [buy0,sell0,ev0]=f_pair("AUDCAD",vAUD,vCAD,tAUD,tCAD)
 [buy1,sell1,ev1]=f_pair("AUDJPY",vAUD,vJPY,tAUD,tJPY)
 [buy2,sell2,ev2]=f_pair("AUDNZD",vAUD,vNZD,tAUD,tNZD)
@@ -160,18 +178,34 @@ shorts=sell0+sell1+sell2+sell3+sell4+sell5+sell6+sell7+sell8+sell9+sell10+sell11
 changes=ev0+ev1+ev2+ev3+ev4+ev5+ev6+ev7+ev8+ev9+ev10+ev11+ev12+ev13+ev14+ev15+ev16+ev17+ev18+ev19+ev20
 lastStamp:=fresh?stamp:lastStamp
 ph=str.format_time(stamp,"dd MMM HH:mm","Asia/Manila")+" PH"
-info=not chartOK?"Use standard FX 1H / 4H / 1D":not clockOK?"Waiting for H1 clock":miss>0?"Sync "+str.tostring(21-miss)+"/21 | Check feed":(live?"LIVE to ":"H1 close ")+ph
-head=ready?(live?#975000:#10535B):#933942
+// The chart uses the same FINAL scores as the lists. Levels never filter a pair.
+score(c)=>c=="AUD"?vAUD:c=="CAD"?vCAD:c=="EUR"?vEUR:c=="GBP"?vGBP:c=="JPY"?vJPY:c=="NZD"?vNZD:c=="USD"?vUSD:99
+baseScore=score(syminfo.basecurrency)
+quoteScore=score(syminfo.currency)
+chartGap=ready?f_gap(baseScore,quoteScore):0
+biasText=chartGap==0?(baseScore==99 or quoteScore==99?"INVALID":"NO BIAS"):f_dir(chartGap)+" "+str.tostring(math.abs(chartGap))
+biasInk=chartGap>0?#086848:chartGap<0?#A42D41:#3C526A
+// Native completed broker candles. Session times gate stale forward-filled values.
+f_prior(simple string tf)=>[h,l,s,e]=request.security(src,tf,[high[1],low[1],time,time_close],lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true,calc_bars_count=3500),ok=s<ct and ct<=e and h>=l and l>0,[ok?h:float(na),ok?l:float(na)]
+[dh,dl]=f_prior("1D")
+[wh,wl]=f_prior("1W")
+[mh,ml]=f_prior("1M")
+levelsOK=not na(dh) and not na(wh) and not na(mh)
+info=not chartOK?"Standard FX 1H / 4H / 1D":not allowed?"Use one of 21 FX pairs":not sameFeed?"Match feed to chart":not clockOK or not continuous or na(px)?"Wait for H1 close":miss>0?"Sync "+str.tostring(21-miss)+"/21":(live?"LIVE to ":stale?"LAST ":"H1 ")+ph
+head=not ready?#933942:live or stale?#975000:#10535B
 ink=#EAF3FF
 navy=#132339
 clearBg=color.new(color.black,100)
-showS=view!="Pairs" and ready
-showP=view!="Scores" and ready
-var board=table.new(position.top_right,2,showAdv?18:10,border_width=0)
-f_line(i,s,v,bg)=>table.cell(board,0,i,showS?s:"",text_color=ink,bgcolor=showS?(i%2==0?navy:#1A2D45):clearBg,text_size=sz,text_font_family=font.family_monospace,text_halign=text.align_left),table.cell(board,1,i,showS?v:"",text_color=color.white,bgcolor=showS?bg:clearBg,text_size=sz,text_font_family=font.family_monospace)
+showS=(view=="Both" or view=="Scores") and ready
+showP=(view=="Both" or view=="Pairs") and ready
+var board=table.new(position.top_right,2,showAdv?19:11,border_width=0)
+f_line(i,s,v,bg)=>table.cell(board,0,i+1,showS?s:"",text_color=ink,bgcolor=showS?(i%2==0?navy:#1A2D45):clearBg,text_size=sz,text_font_family=font.family_monospace,text_halign=text.align_left),table.cell(board,1,i+1,showS?v:"",text_color=color.white,bgcolor=showS?bg:clearBg,text_size=sz,text_font_family=font.family_monospace)
 f_row(i,n,a,b,c,v)=>f_line(i,f_text(n,a,b,c),f_fin(v),v==99?#AA5800:v>=4?#087957:v<=-4?#BA3949:#3C526A)
 table.cell(board,0,0,info,bgcolor=head,text_color=ink,text_size=sz,text_halign=text.align_left)
-table.cell(board,1,0,ready?"21/21":"WAIT",bgcolor=head,text_color=ink,text_size=sz)
+table.cell(board,1,0,ready?(levelsOK?"21/21":"Check D/W/M"):"WAIT",bgcolor=head,text_color=ink,text_size=sz)
+chartText=syminfo.basecurrency+" "+f_fin(baseScore)+"   "+syminfo.currency+" "+f_fin(quoteScore)
+table.cell(board,0,1,ready?chartText:broker,bgcolor=navy,text_color=ink,text_size=sz,text_halign=text.align_left)
+table.cell(board,1,1,ready?biasText:"-",bgcolor=biasInk,text_color=color.white,text_size=sz)
 f_line(1,"CUR D1    H4    H1    ","FINAL",navy)
 f_row(2,"AUD",aud1,aud2,aud3,vAUD)
 f_row(3,"CAD",cad1,cad2,cad3,vCAD)
@@ -199,7 +233,32 @@ f_draw(n,col,enabled,top,bot)=>var box bx=box.new(0,na,1,na,border_color=col,bgc
 f_draw("Month / D1",#27BD88,showM,prev?mh1:mh0,prev?ml1:ml0)
 f_draw("Week / H4",#5288FF,showW,prev?wh1:wh0,prev?wl1:wl0)
 f_draw("Day / H1",#F6A540,showD,prev?dh1:dh0,prev?dl1:dl0)
-// One alert for all changes. The first synchronized real-time snapshot seeds the baseline.
+// Daily, weekly and monthly levels remain visible even when the pair has no bias.
+drawOK=chartOK and allowed and sameFeed and clockOK and levelsOK
+pip=syminfo.currency=="JPY"?0.01:0.0001
+radius=widthPips*pip
+fmt(v)=>str.tostring(v,syminfo.currency=="JPY"?"0.000":"0.00000")
+f_tag(n,v)=>tags=="Name"?n:tags=="Price"?fmt(v):n+" "+fmt(v)
+f_level(n,v,onFlag,col,weight,stroke,shift)=>var line ln=line.new(na,na,na,na,width=weight,style=stroke),var label lb=label.new(na,na,"",style=label.style_label_left,textcolor=color.white,size=sz),var box zone=box.new(na,na,na,na,border_width=0),enabled=drawOK and onFlag,pull=enabled and ready and not stale and ((chartGap>0 and v<px) or (chartGap<0 and v>px)),paint=pull and tint?biasInk:col,y=enabled?v:float(na),start=math.max(0,bar_index-reach),pad=pull and radius>0?radius:float(na),line.set_xy1(ln,start,y),line.set_xy2(ln,bar_index+3,y),line.set_color(ln,paint),label.set_xy(lb,math.max(0,bar_index-shift),tags=="Off"?float(na):y),label.set_text(lb,f_tag(n,v)),label.set_color(lb,paint),box.set_lefttop(zone,start,y+pad),box.set_rightbottom(zone,bar_index+3,y-pad),box.set_bgcolor(zone,color.new(paint,86)),true
+plot(drawOK and useMonth?ml:na,"PML",display=display.data_window)
+drawPML=barstate.islast and f_level("PML",ml,useMonth,monthInk,3,line.style_solid,26)
+plot(drawOK and useMonth?mh:na,"PMH",display=display.data_window)
+drawPMH=barstate.islast and f_level("PMH",mh,useMonth,monthInk,3,line.style_solid,26)
+plot(drawOK and useWeek?wl:na,"PWL",display=display.data_window)
+drawPWL=barstate.islast and f_level("PWL",wl,useWeek,weekInk,2,line.style_solid,13)
+plot(drawOK and useWeek?wh:na,"PWH",display=display.data_window)
+drawPWH=barstate.islast and f_level("PWH",wh,useWeek,weekInk,2,line.style_solid,13)
+plot(drawOK and useDay?dl:na,"PDL",display=display.data_window)
+drawPDL=barstate.islast and f_level("PDL",dl,useDay,dayInk,1,line.style_dashed,0)
+plot(drawOK and useDay?dh:na,"PDH",display=display.data_window)
+drawPDH=barstate.islast and f_level("PDH",dh,useDay,dayInk,1,line.style_dashed,0)
+// Optional web handoff contains only scores and prices. No execution decisions.
+scores=f_fin(vAUD)+","+f_fin(vCAD)+","+f_fin(vEUR)+","+f_fin(vGBP)+","+f_fin(vJPY)+","+f_fin(vNZD)+","+f_fin(vUSD)
+exportRow="FXD2|"+broker+"|"+str.format_time(stamp,"yyyy-MM-dd","Asia/Manila")+"T"+str.format_time(stamp,"HH:mm","Asia/Manila")+"|"+syminfo.ticker+"|"+str.tostring(minGap)+"|"+scores+"|"+fmt(px)+"|"+fmt(dh)+"|"+fmt(dl)+"|"+fmt(wh)+"|"+fmt(wl)+"|"+fmt(mh)+"|"+fmt(ml)
 f_send(s)=>alert(s,alert.freq_all),true
-sent=fresh and changes!="" and f_send("FXD | "+broker+" | H1 close "+ph+changes)
-// END FXD LIVE V1.2
+sent=fresh and notify=="Bias changes" and changes!="" and f_send("FXD | "+broker+" | H1 close "+ph+changes)
+varip int lastExport=na
+canExport=notify=="Hourly export" and ready and not stale and levelsOK and prev and barstate.isrealtime and timeframe.period=="60" and (na(lastExport) or stamp>lastExport)
+exported=canExport and f_send(exportRow)
+lastExport:=exported?stamp:lastExport
+// END FXD BIAS + LINES
