@@ -40,6 +40,43 @@ FXD is the only scoring source. Old backups still retain the original matrix rec
 
 For a manual setup, use the FXD shortlist dropdown inside Risk Guard. This resets pair-specific SL, TP and ADR inputs. New setups use the 21 FXD pairs. Previously saved CHF exposures and journal records remain readable. FXD records the FINAL gap and snapshot metadata in the journal. A missing or opposite FXD direction fails its gate. A matching stale snapshot triggers a warning. Risk Guard checks nominal reward relative to risk at TP distances of 50, 100, 200 and 300 pips (2, 3, 4 and 5 respectively). At 400+ it flags manual review. Net R:R after friction is displayed separately. Combined planned exposure warns above the 2% example budget and counts pending and open tickets once each, excluding those marked risk-free. Exposure and journal records are manual. The app does not enforce broker limits.
 
+## FXD Live v1.2 · ADV experiment
+
+Copy [FXD-Live-v1.2.txt](pinescript/FXD-Live-v1.2.txt) into a new Pine editor tab. Use a standard 1H chart, the same feed, Confirmed H1 and Dashboard **Scores**. Enable **Show ADV 1+2 (experimental)**. On a phone select Tiny if space is tight. The lower seven rows are optional and default off. Keep the [source](pinescript/fxd_live.pine) and mobile copy identical.
+
+BASIC uses completed periods 2 and 3 back. ADV uses periods 1 and 2, with the same selected price. D1 uses months, H4 uses weeks, H1 uses days. A single rollover moves that row's ADV box into the next BASIC position. Its score carries over only if the votes stay the same. The three rows roll on different schedules. The preview is descriptive. The main boxes, FINAL, shortlist, alerts and Trade Planner all stay on BASIC.
+
+The 3 Jan 2020 OANDA audit compared five currencies across three timeframes. Its daily-close result matched 15/15 ADV cells for 1+2, 5/15 for 2+3, 9/15 for 1 alone and 3/15 for 2 alone. NZD and USD are outside that denominator. This is one close with linked observations. The [WagForex FAQ](https://wagforex.com/faq) distinguishes live chart scoring from hourly Telegram updates and makes no guarantee about D1 persistence.
+
+**Additional checks** in tests/adv.test.js use rounded published daily ranges. Each checks individual pair contributions, without treating a pair as the total score for a currency.
+
+- On 3 Jan 2020 AUDJPY near 75.098 sits below the prior week low of 75.41, inside the combined low of 74.85 and high of 76.54. ADV H4 for AUD shows zero, which rules out a negative AUDJPY vote for that frame under the separate-count model.
+- The September 2024 EURUSD screenshot near 1.11695 gives ADV pair votes 0, +1, 0 using [July](https://volachecker.com/EURUSD/2024_07), [August](https://volachecker.com/EURUSD/2024_08) and [September](https://volachecker.com/EURUSD/2024_09). The January 2025 frame near 1.03011 gives −1, 0, 0 using [November](https://volachecker.com/EURUSD/2024_11), [December](https://volachecker.com/EURUSD/2024_12) and [January](https://volachecker.com/EURUSD/2025_01). The visible currency counts allow those votes. These checks cannot identify a unique formula.
+- Keep live frames separate. For example a pure CAD −4 requires four distinct currencies with positive H1 counts. Across the January 2025 frames only AUD, EUR and the unseen NZD can contribute if GBP, JPY and USD are all zero. Treating the frames as one hour-close card would produce an impossible test.
+
+## Calendar levels audit · Research only
+
+[FXD-Lines-Audit-v2.txt](pinescript/FXD-Lines-Audit-v2.txt) is a standalone Pine check. Run on a standard 1D chart. The summary reuses 34 visible line readings for EURUSD on 2 Sep 2019 and five crosses on 3 Jan 2020. It queries the native D/W/M candles before each date. Compare the latest completed period (Prior) with the second completed period (Older). The Detail selector shows the reference, matching level, price and absolute error in pips for Prior. A dash means unpaired or padding. Missing history suppresses totals. The price list is used only for evaluation.
+
+The test sorts screenshot readings from high to low and consumes the highest unused in-band candidate. Equal feed prices collapse into one slot. At most six distinct predictions per pair are available. The default tolerance is two pips, with 0.01 per pip for JPY quotes and 0.0001 for the other tested pairs. A match measures coverage of visible levels. A clipped chart can hide other predictions. The older window is a timing control, not a probability of chance agreement.
+
+For the three January JPY charts, a separate calculation on Volachecker daily quotes used Jan 2, Dec 23–27 and December. The control used Dec 31, Dec 16–20 and November. Dates follow the published sessions. No broker offsets were fitted.
+
+| Tolerance | Prior / 18 | Older / 18 |
+|---|---:|---:|
+| 1 pip | 15 | 1 |
+| 2 pips | 16 | 1 |
+| 5 pips | 17 | 2 |
+| 10 pips | 17 | 3 |
+
+At 2 pips the misses are AUDJPY 75.376 (3.4 pips from 75.41) and GBPJPY 148.873. The latter resembles the [2019 high](https://www.poundsterlinglive.com/history/gbp-jpy-2019). Yearly levels remain an exploratory hypothesis outside the test and trading rules. Rounded source prices and broker sessions can differ from TradingView. The table covers 18 readings, not an OANDA result for all 34.
+
+| Pair | November 2019 | December 2019 | January 2020 |
+|---|---|---|---|
+| AUDJPY | [OHLC](https://volachecker.com/AUDJPY/2019_11) | [OHLC](https://volachecker.com/AUDJPY/2019_12) | [OHLC](https://volachecker.com/AUDJPY/2020_01) |
+| EURJPY | [OHLC](https://volachecker.com/EURJPY/2019_11) | [OHLC](https://volachecker.com/EURJPY/2019_12) | [OHLC](https://volachecker.com/EURJPY/2020_01) |
+| GBPJPY | [OHLC](https://volachecker.com/GBPJPY/2019_11) | [OHLC](https://volachecker.com/GBPJPY/2019_12) | [OHLC](https://volachecker.com/GBPJPY/2020_01) |
+
 ## FXD Lines v1 for TradingView
 
 Open [FXD-Lines-v1.txt](pinescript/FXD-Lines-v1.txt) on Android. Copy the entire file into a **new, empty** Pine Editor tab, save and add it to the chart. Leave FXD Live installed separately. The [Pine source](pinescript/fxd_lines.pine) and mobile copy are identical. When editing, refresh the copy with `cp pinescript/fxd_lines.pine pinescript/FXD-Lines-v1.txt`.
@@ -71,7 +108,7 @@ For a TradingView smoke test, switch back to Current, check one day/week/month t
 
 ## Other components
 
-- `pinescript/fxd_live.pine` is the current TradingView indicator, FXD Live v1.1 (Pine v6). Its **Data feed** setting (default OANDA) applies to all pairs. **Confirmed H1** shows the last closed H1 candle. The optional manual alert import belongs to Trade Planner.
+- `pinescript/fxd_live.pine` is the current TradingView indicator, FXD Live v1.2 (Pine v6). Its **Data feed** setting (default OANDA) applies to all pairs. **Confirmed H1** shows the last closed H1 candle. The optional manual alert import belongs to Trade Planner.
 - `pinescript/wagfx_htf_mobile.pine` is the older WagScore Test v2. Its tie rule differs from FXD, so do not use it for bias.
 - `excel/` contains the separate workbook and Python generator.
 - `js/fxd.js` and `js/fxd-ui.js` implement the new engine and interface. Bump the service worker cache name when deploying shell changes.

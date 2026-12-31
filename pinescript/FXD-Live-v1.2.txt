@@ -1,0 +1,205 @@
+//@version=6
+indicator("FXD Live v1.2 | Currency strength",shorttitle="FXD Live",overlay=true,dynamic_requests=true,calc_bars_count=120,max_boxes_count=3)
+mode=input.string("Confirmed H1","Scoring",options=["Confirmed H1","Live Preview"],tooltip="Confirmed uses the previous H1 after the new hour opens. Live can change and does not send alerts.")
+minGap=input.int(5,"Minimum gap",minval=5,maxval=12)
+view=input.string("Both","Dashboard",options=["Both","Scores","Pairs"])
+showAdv=input.bool(false,"Show ADV 1+2 (experimental)",tooltip="Choose Scores or Both. Raw counts only. Reuses the selected price and the two most recent completed periods. FINAL, alerts and boxes still use 2+3.")
+side=input.string("Left","Pair list",options=["Right","Left"])
+sizeIn=input.string("Small","Font",options=["Tiny","Small","Normal"])
+showM=input.bool(true,"Monthly box / D1")
+showW=input.bool(true,"Weekly box / H4")
+showD=input.bool(true,"Daily box / H1")
+span=input.int(60,"Box width in chart bars",minval=5,maxval=300)
+live=mode=="Live Preview"
+sz=sizeIn=="Tiny"?size.tiny:sizeIn=="Small"?size.small:size.normal
+broker=input.string("OANDA","Data feed",options=["OANDA","FX","FX_IDC","PEPPERSTONE"],tooltip="Used for all 21 pairs and the boxes, whatever feed the chart symbol uses.")
+chartOK=chart.is_standard and syminfo.type=="forex" and (timeframe.period=="60" or timeframe.period=="240" or timeframe.period=="1D")
+// Build every range from the requested broker's H1 bars. Skip first partial period.
+f_range(k,simple int first)=>turn=not na(k[1]) and k!=k[1],var float h=na,var float l=na,h:=turn or na(h)?high:math.max(h,high),l:=turn or na(l)?low:math.min(l,low),full=not na(ta.valuewhen(turn,time,3)),hi=math.max(ta.valuewhen(turn,h[1],first),ta.valuewhen(turn,h[1],first+1)),lo=math.min(ta.valuewhen(turn,l[1],first),ta.valuewhen(turn,l[1],first+1)),[full?hi:na,full?lo:na]
+f_levels(simple int first)=>dayKey=time_tradingday,monthKey=year(dayKey,"UTC")*12+month(dayKey,"UTC"),weekKey=int(math.floor((dayKey+259200000)/604800000.0)),[mh,ml]=f_range(monthKey,first),[wh,wl]=f_range(weekKey,first),[dh,dl]=f_range(dayKey,first),[mh,ml,wh,wl,dh,dl]
+f_chart()=>[a,b,c,d,e,f]=f_levels(1),[time_close,time_close[1],a,b,c,d,e,f,a[1],b[1],c[1],d[1],e[1],f[1]]
+[ct,pt,mh0,ml0,wh0,wl0,dh0,dl0,mh1,ml1,wh1,wl1,dh1,dl1]=request.security(broker+":"+syminfo.ticker,"60",f_chart(),lookahead=barmerge.lookahead_off,calc_bars_count=3000)
+prev=not live and ct>timenow
+stamp=prev?pt:ct
+f_vote(h,l)=>na(close) or na(h) or na(l)?int(na):close>h?2:close<l?0:1
+// Basic occupies the last three digits. ADV is display-only and never gates basic.
+f_digits(simple int first)=>[a,b,c,d,e,f]=f_levels(first),f_vote(a,b)*100+f_vote(c,d)*10+f_vote(e,f)
+f_pack()=>basic=f_digits(1),adv=showAdv?f_digits(0):int(na),packed=basic+1000*nz(adv,999),[packed,packed[1],time_close,time_close[1]]
+f_read(simple string pair)=>[v,p,t,u]=request.security(broker+":"+pair,"60",f_pack(),lookahead=barmerge.lookahead_off,ignore_invalid_symbol=true,calc_bars_count=3000),both=t==ct and (not prev or u==pt)?(prev?p:v):int(na),x=both%1000,y=int(both/1000),z=y==999?int(na):y,[int(x/100)-1,int(x/10)%10-1,x%10-1,int(z/100)-1,int(z/10)%10-1,z%10-1]
+[ac1,ac2,ac3,ac4,ac5,ac6]=f_read("AUDCAD")
+[aj1,aj2,aj3,aj4,aj5,aj6]=f_read("AUDJPY")
+[an1,an2,an3,an4,an5,an6]=f_read("AUDNZD")
+[au1,au2,au3,au4,au5,au6]=f_read("AUDUSD")
+[cj1,cj2,cj3,cj4,cj5,cj6]=f_read("CADJPY")
+[ea1,ea2,ea3,ea4,ea5,ea6]=f_read("EURAUD")
+[ec1,ec2,ec3,ec4,ec5,ec6]=f_read("EURCAD")
+[eg1,eg2,eg3,eg4,eg5,eg6]=f_read("EURGBP")
+[ej1,ej2,ej3,ej4,ej5,ej6]=f_read("EURJPY")
+[en1,en2,en3,en4,en5,en6]=f_read("EURNZD")
+[eu1,eu2,eu3,eu4,eu5,eu6]=f_read("EURUSD")
+[ga1,ga2,ga3,ga4,ga5,ga6]=f_read("GBPAUD")
+[gc1,gc2,gc3,gc4,gc5,gc6]=f_read("GBPCAD")
+[gj1,gj2,gj3,gj4,gj5,gj6]=f_read("GBPJPY")
+[gn1,gn2,gn3,gn4,gn5,gn6]=f_read("GBPNZD")
+[gu1,gu2,gu3,gu4,gu5,gu6]=f_read("GBPUSD")
+[nc1,nc2,nc3,nc4,nc5,nc6]=f_read("NZDCAD")
+[nj1,nj2,nj3,nj4,nj5,nj6]=f_read("NZDJPY")
+[nu1,nu2,nu3,nu4,nu5,nu6]=f_read("NZDUSD")
+[uc1,uc2,uc3,uc4,uc5,uc6]=f_read("USDCAD")
+[uj1,uj2,uj3,uj4,uj5,uj6]=f_read("USDJPY")
+f_missing(x)=>na(x)?1:0
+miss=f_missing(ac1)+f_missing(aj1)+f_missing(an1)+f_missing(au1)+f_missing(cj1)+f_missing(ea1)+f_missing(ec1)+f_missing(eg1)+f_missing(ej1)+f_missing(en1)+f_missing(eu1)+f_missing(ga1)+f_missing(gc1)+f_missing(gj1)+f_missing(gn1)+f_missing(gu1)+f_missing(nc1)+f_missing(nj1)+f_missing(nu1)+f_missing(uc1)+f_missing(uj1)
+advMiss=f_missing(ac4)+f_missing(aj4)+f_missing(an4)+f_missing(au4)+f_missing(cj4)+f_missing(ea4)+f_missing(ec4)+f_missing(eg4)+f_missing(ej4)+f_missing(en4)+f_missing(eu4)+f_missing(ga4)+f_missing(gc4)+f_missing(gj4)+f_missing(gn4)+f_missing(gu4)+f_missing(nc4)+f_missing(nj4)+f_missing(nu4)+f_missing(uc4)+f_missing(uj4)
+clockOK=not na(stamp) and ct>time and ct<=time_close and (not barstate.isrealtime or (ct>=timenow-5000 and ct<=timenow+3600000))
+ready=chartOK and clockOK and miss==0
+f_up(s) => s == 1 ? 1 : 0
+f_dn(s) => s == -1 ? 1 : 0
+f_code(a, b, c, d, e, f) => 10 * (f_up(a) + f_up(b) + f_up(c) + f_up(d) + f_up(e) + f_up(f)) + f_dn(a) + f_dn(b) + f_dn(c) + f_dn(d) + f_dn(e) + f_dn(f)
+aud1 = f_code(ac1, aj1, an1, au1, -ea1, -ga1)
+aud2 = f_code(ac2, aj2, an2, au2, -ea2, -ga2)
+aud3 = f_code(ac3, aj3, an3, au3, -ea3, -ga3)
+cad1 = f_code(cj1, -ac1, -ec1, -gc1, -nc1, -uc1)
+cad2 = f_code(cj2, -ac2, -ec2, -gc2, -nc2, -uc2)
+cad3 = f_code(cj3, -ac3, -ec3, -gc3, -nc3, -uc3)
+eur1 = f_code(ea1, ec1, eg1, ej1, en1, eu1)
+eur2 = f_code(ea2, ec2, eg2, ej2, en2, eu2)
+eur3 = f_code(ea3, ec3, eg3, ej3, en3, eu3)
+gbp1 = f_code(ga1, gc1, gj1, gn1, gu1, -eg1)
+gbp2 = f_code(ga2, gc2, gj2, gn2, gu2, -eg2)
+gbp3 = f_code(ga3, gc3, gj3, gn3, gu3, -eg3)
+jpy1 = f_code(-aj1, -cj1, -ej1, -gj1, -nj1, -uj1)
+jpy2 = f_code(-aj2, -cj2, -ej2, -gj2, -nj2, -uj2)
+jpy3 = f_code(-aj3, -cj3, -ej3, -gj3, -nj3, -uj3)
+nzd1 = f_code(nc1, nj1, nu1, -an1, -en1, -gn1)
+nzd2 = f_code(nc2, nj2, nu2, -an2, -en2, -gn2)
+nzd3 = f_code(nc3, nj3, nu3, -an3, -en3, -gn3)
+usd1 = f_code(uc1, uj1, -au1, -eu1, -gu1, -nu1)
+usd2 = f_code(uc2, uj2, -au2, -eu2, -gu2, -nu2)
+usd3 = f_code(uc3, uj3, -au3, -eu3, -gu3, -nu3)
+aud4 = f_code(ac4, aj4, an4, au4, -ea4, -ga4)
+aud5 = f_code(ac5, aj5, an5, au5, -ea5, -ga5)
+aud6 = f_code(ac6, aj6, an6, au6, -ea6, -ga6)
+cad4 = f_code(cj4, -ac4, -ec4, -gc4, -nc4, -uc4)
+cad5 = f_code(cj5, -ac5, -ec5, -gc5, -nc5, -uc5)
+cad6 = f_code(cj6, -ac6, -ec6, -gc6, -nc6, -uc6)
+eur4 = f_code(ea4, ec4, eg4, ej4, en4, eu4)
+eur5 = f_code(ea5, ec5, eg5, ej5, en5, eu5)
+eur6 = f_code(ea6, ec6, eg6, ej6, en6, eu6)
+gbp4 = f_code(ga4, gc4, gj4, gn4, gu4, -eg4)
+gbp5 = f_code(ga5, gc5, gj5, gn5, gu5, -eg5)
+gbp6 = f_code(ga6, gc6, gj6, gn6, gu6, -eg6)
+jpy4 = f_code(-aj4, -cj4, -ej4, -gj4, -nj4, -uj4)
+jpy5 = f_code(-aj5, -cj5, -ej5, -gj5, -nj5, -uj5)
+jpy6 = f_code(-aj6, -cj6, -ej6, -gj6, -nj6, -uj6)
+nzd4 = f_code(nc4, nj4, nu4, -an4, -en4, -gn4)
+nzd5 = f_code(nc5, nj5, nu5, -an5, -en5, -gn5)
+nzd6 = f_code(nc6, nj6, nu6, -an6, -en6, -gn6)
+usd4 = f_code(uc4, uj4, -au4, -eu4, -gu4, -nu4)
+usd5 = f_code(uc5, uj5, -au5, -eu5, -gu5, -nu5)
+usd6 = f_code(uc6, uj6, -au6, -eu6, -gu6, -nu6)
+f_p(x) => int(x / 10)
+f_m(x) => x % 10
+f_pos(x) => f_p(x) >= f_m(x) ? f_p(x) : 0
+f_neg(x) => f_m(x) >= f_p(x) ? f_m(x) : 0
+f_mp(a, b, c) => math.max(f_pos(a), f_pos(b), f_pos(c))
+f_mn(a, b, c) => math.max(f_neg(a), f_neg(b), f_neg(c))
+f_onlyUp(x, k) => f_pos(x) == k and f_neg(x) != k ? 1 : 0
+f_onlyDn(x, k) => f_neg(x) == k and f_pos(x) != k ? 1 : 0
+f_side(u, d, k) => u > 0 and d > 0 ? 0 : u > 0 ? k : d > 0 ? -k : 0
+f_pick(a, b, c, mp, mn) => mp >= 4 and mn >= 4 ? 99 : mp == 1 and mn == 1 ? 0 : mp > mn ? mp : mn > mp ? -mn : f_side(f_onlyUp(a, mp) + f_onlyUp(b, mp) + f_onlyUp(c, mp), f_onlyDn(a, mp) + f_onlyDn(b, mp) + f_onlyDn(c, mp), mp)
+f_final(a, b, c) => f_pick(a, b, c, f_mp(a, b, c), f_mn(a, b, c))
+f_tf(a, b, c, v) => v == 99 or v == 0 ? 3 : v > 0 ? (f_pos(a) == v ? 0 : f_pos(b) == v ? 1 : 2) : (f_neg(a) == -v ? 0 : f_neg(b) == -v ? 1 : 2)
+vAUD = f_final(aud1, aud2, aud3)
+vCAD = f_final(cad1, cad2, cad3)
+vEUR = f_final(eur1, eur2, eur3)
+vGBP = f_final(gbp1, gbp2, gbp3)
+vJPY = f_final(jpy1, jpy2, jpy3)
+vNZD = f_final(nzd1, nzd2, nzd3)
+vUSD = f_final(usd1, usd2, usd3)
+tAUD = f_tf(aud1, aud2, aud3, vAUD)
+tCAD = f_tf(cad1, cad2, cad3, vCAD)
+tEUR = f_tf(eur1, eur2, eur3, vEUR)
+tGBP = f_tf(gbp1, gbp2, gbp3, vGBP)
+tJPY = f_tf(jpy1, jpy2, jpy3, vJPY)
+tNZD = f_tf(nzd1, nzd2, nzd3, vNZD)
+tUSD = f_tf(usd1, usd2, usd3, vUSD)
+f_cell(x) => f_p(x) > 0 and f_m(x) > 0 ? "+" + str.tostring(f_p(x)) + "/-" + str.tostring(f_m(x)) : f_p(x) > 0 ? "+" + str.tostring(f_p(x)) : f_m(x) > 0 ? "-" + str.tostring(f_m(x)) : "0"
+f_pad(s) => s + str.substring("      ", 0, math.max(6 - str.length(s), 0))
+f_text(n, a, b, c) => n + " " + f_pad(f_cell(a)) + f_pad(f_cell(b)) + f_pad(f_cell(c))
+f_fin(v) => v == 99 ? "i" : v > 0 ? "+" + str.tostring(v) : str.tostring(v)
+f_tfName(i)=>i==0?"D1":i==1?"H4":i==2?"H1":"-"
+f_gap(a,b)=>a!=99 and b!=99 and math.abs(a-b)>=minGap and math.max(math.abs(a),math.abs(b))>=4?a-b:0
+f_ptf(a,b,x,y)=>math.abs(a)>math.abs(b)?x:math.abs(b)>math.abs(a)?y:math.min(x,y)
+varip int lastStamp=na
+fresh=ready and barstate.isrealtime and not live and (na(lastStamp) or stamp>lastStamp)
+f_dir(d)=>d>0?"BUY":d<0?"SELL":"OFF"
+f_pair(n,a,b,x,y)=>g=f_gap(a,b),d=math.sign(g),varip float old=na,item=n+" "+(math.abs(g)<10?" ":"")+str.tostring(math.abs(g))+" "+f_tfName(f_ptf(a,b,x,y)),ev=fresh and not na(old) and d!=old?"\n"+(d==0?"REMOVED "+f_dir(old)+" "+n:(old==0?"NEW ":"FLIP ")+f_dir(d)+" "+item):"",old:=fresh?d:old,[g>0?"\n"+item:"",g<0?"\n"+item:"",ev]
+[buy0,sell0,ev0]=f_pair("AUDCAD",vAUD,vCAD,tAUD,tCAD)
+[buy1,sell1,ev1]=f_pair("AUDJPY",vAUD,vJPY,tAUD,tJPY)
+[buy2,sell2,ev2]=f_pair("AUDNZD",vAUD,vNZD,tAUD,tNZD)
+[buy3,sell3,ev3]=f_pair("AUDUSD",vAUD,vUSD,tAUD,tUSD)
+[buy4,sell4,ev4]=f_pair("CADJPY",vCAD,vJPY,tCAD,tJPY)
+[buy5,sell5,ev5]=f_pair("EURAUD",vEUR,vAUD,tEUR,tAUD)
+[buy6,sell6,ev6]=f_pair("EURCAD",vEUR,vCAD,tEUR,tCAD)
+[buy7,sell7,ev7]=f_pair("EURGBP",vEUR,vGBP,tEUR,tGBP)
+[buy8,sell8,ev8]=f_pair("EURJPY",vEUR,vJPY,tEUR,tJPY)
+[buy9,sell9,ev9]=f_pair("EURNZD",vEUR,vNZD,tEUR,tNZD)
+[buy10,sell10,ev10]=f_pair("EURUSD",vEUR,vUSD,tEUR,tUSD)
+[buy11,sell11,ev11]=f_pair("GBPAUD",vGBP,vAUD,tGBP,tAUD)
+[buy12,sell12,ev12]=f_pair("GBPCAD",vGBP,vCAD,tGBP,tCAD)
+[buy13,sell13,ev13]=f_pair("GBPJPY",vGBP,vJPY,tGBP,tJPY)
+[buy14,sell14,ev14]=f_pair("GBPNZD",vGBP,vNZD,tGBP,tNZD)
+[buy15,sell15,ev15]=f_pair("GBPUSD",vGBP,vUSD,tGBP,tUSD)
+[buy16,sell16,ev16]=f_pair("NZDCAD",vNZD,vCAD,tNZD,tCAD)
+[buy17,sell17,ev17]=f_pair("NZDJPY",vNZD,vJPY,tNZD,tJPY)
+[buy18,sell18,ev18]=f_pair("NZDUSD",vNZD,vUSD,tNZD,tUSD)
+[buy19,sell19,ev19]=f_pair("USDCAD",vUSD,vCAD,tUSD,tCAD)
+[buy20,sell20,ev20]=f_pair("USDJPY",vUSD,vJPY,tUSD,tJPY)
+longs=buy0+buy1+buy2+buy3+buy4+buy5+buy6+buy7+buy8+buy9+buy10+buy11+buy12+buy13+buy14+buy15+buy16+buy17+buy18+buy19+buy20
+shorts=sell0+sell1+sell2+sell3+sell4+sell5+sell6+sell7+sell8+sell9+sell10+sell11+sell12+sell13+sell14+sell15+sell16+sell17+sell18+sell19+sell20
+changes=ev0+ev1+ev2+ev3+ev4+ev5+ev6+ev7+ev8+ev9+ev10+ev11+ev12+ev13+ev14+ev15+ev16+ev17+ev18+ev19+ev20
+lastStamp:=fresh?stamp:lastStamp
+ph=str.format_time(stamp,"dd MMM HH:mm","Asia/Manila")+" PH"
+info=not chartOK?"Use standard FX 1H / 4H / 1D":not clockOK?"Waiting for H1 clock":miss>0?"Sync "+str.tostring(21-miss)+"/21 | Check feed":(live?"LIVE to ":"H1 close ")+ph
+head=ready?(live?#975000:#10535B):#933942
+ink=#EAF3FF
+navy=#132339
+clearBg=color.new(color.black,100)
+showS=view!="Pairs" and ready
+showP=view!="Scores" and ready
+var board=table.new(position.top_right,2,showAdv?18:10,border_width=0)
+f_line(i,s,v,bg)=>table.cell(board,0,i,showS?s:"",text_color=ink,bgcolor=showS?(i%2==0?navy:#1A2D45):clearBg,text_size=sz,text_font_family=font.family_monospace,text_halign=text.align_left),table.cell(board,1,i,showS?v:"",text_color=color.white,bgcolor=showS?bg:clearBg,text_size=sz,text_font_family=font.family_monospace)
+f_row(i,n,a,b,c,v)=>f_line(i,f_text(n,a,b,c),f_fin(v),v==99?#AA5800:v>=4?#087957:v<=-4?#BA3949:#3C526A)
+table.cell(board,0,0,info,bgcolor=head,text_color=ink,text_size=sz,text_halign=text.align_left)
+table.cell(board,1,0,ready?"21/21":"WAIT",bgcolor=head,text_color=ink,text_size=sz)
+f_line(1,"CUR D1    H4    H1    ","FINAL",navy)
+f_row(2,"AUD",aud1,aud2,aud3,vAUD)
+f_row(3,"CAD",cad1,cad2,cad3,vCAD)
+f_row(4,"EUR",eur1,eur2,eur3,vEUR)
+f_row(5,"GBP",gbp1,gbp2,gbp3,vGBP)
+f_row(6,"JPY",jpy1,jpy2,jpy3,vJPY)
+f_row(7,"NZD",nzd1,nzd2,nzd3,vNZD)
+f_row(8,"USD",usd1,usd2,usd3,vUSD)
+f_line(9,broker+"  |  Gap >= "+str.tostring(minGap),live?"TEST":"H1",navy)
+f_extra(i,txt,bg)=>f_line(i,txt,"",bg),true
+f_adv(i,n,a,b,c)=>showAdv and f_extra(i,advMiss==0?f_text(n,a,b,c):"",navy)
+advHeader=showAdv and f_extra(10,advMiss==0?"ADV D1    H4    H1    ":"ADV - check feed",#5B4383)
+advAUD=f_adv(11,"AUD",aud4,aud5,aud6)
+advCAD=f_adv(12,"CAD",cad4,cad5,cad6)
+advEUR=f_adv(13,"EUR",eur4,eur5,eur6)
+advGBP=f_adv(14,"GBP",gbp4,gbp5,gbp6)
+advJPY=f_adv(15,"JPY",jpy4,jpy5,jpy6)
+advNZD=f_adv(16,"NZD",nzd4,nzd5,nzd6)
+advUSD=f_adv(17,"USD",usd4,usd5,usd6)
+var watch=table.new(side=="Left"?position.bottom_left:position.bottom_right,2,1)
+f_col(i,txt,ls,bg)=>table.cell(watch,i,0,showP?txt+(ls==""?"\n   -":ls):"",text_color=color.white,bgcolor=showP?bg:clearBg,text_size=sz,text_font_family=font.family_monospace,text_halign=text.align_left,text_valign=text.align_top)
+f_col(0,"BUY   Gap TF",longs,#086848)
+f_col(1,"SELL  Gap TF",shorts,#A42D41)
+f_draw(n,col,enabled,top,bot)=>var box bx=box.new(0,na,1,na,border_color=col,bgcolor=color.new(col,92),text=n,text_color=col,text_size=size.small,text_halign=text.align_right,text_valign=text.align_top),ok=barstate.islast and ready and enabled,box.set_lefttop(bx,math.max(0,bar_index-span),ok?top:na),box.set_rightbottom(bx,bar_index+5,ok?bot:na)
+f_draw("Month / D1",#27BD88,showM,prev?mh1:mh0,prev?ml1:ml0)
+f_draw("Week / H4",#5288FF,showW,prev?wh1:wh0,prev?wl1:wl0)
+f_draw("Day / H1",#F6A540,showD,prev?dh1:dh0,prev?dl1:dl0)
+// One alert for all changes. The first synchronized real-time snapshot seeds the baseline.
+f_send(s)=>alert(s,alert.freq_all),true
+sent=fresh and changes!="" and f_send("FXD | "+broker+" | H1 close "+ph+changes)
+// END FXD LIVE V1.2

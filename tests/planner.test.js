@@ -81,8 +81,12 @@ test('Pine mobile copy, 21 synchronized closed votes, six prior ranges and clean
   assert.doesNotMatch(pine,/^[ \t]|label\.new|strategy\./m);
   assert.match(pine,/\/\/ END FXD TRADE PLANNER V1\n$/);
   assert.deepEqual([...pine.matchAll(/=f_read\("([A-Z]+)"\)/g)].map(x=>x[1]),FXD.pairs);
-  for (const l of live.split('\n').filter(s=>/^(f_range|f_levels|f_gap|f_pick|f_final|\w+ = f_code|v[A-Z]{3} = )/.test(s)))
+  // Specialize Live's new shared helper to BASIC (zero-based offsets 1 and 2).
+  const basic = live.replaceAll(',simple int first','').replaceAll('(simple int first)','()')
+    .replaceAll('Key,first)', 'Key)').replaceAll(',first+1)', ',2)').replaceAll(',first)', ',1)');
+  for (const l of basic.split('\n').filter(s=>/^(f_range|f_levels|f_gap|f_pick|f_final|[a-z]{3}[123] = f_code|v[A-Z]{3} = )/.test(s)))
     assert.ok(pine.includes(l),l);
+  assert.ok(live.includes('basic=f_digits(1)'));
   assert.match(pine,/\[v\[1\],time_close,time_close\[1\]\]/);
   assert.match(pine,/\[high\[1\],low\[1\],time,time_close\]/);
   assert.match(pine,/t==ct and u==stamp/);
