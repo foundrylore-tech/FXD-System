@@ -470,6 +470,10 @@ function mount(root) {
     const e = current = evaluate();
     const { v, pip, lot, rr, adr } = e;
 
+    // Show the shortlisted pair in use. Blank once pair or side no longer matches.
+    $('pick').value = matrix.shortlist.some(x => x.symbol === prefs.symbol && x.direction === prefs.direction)
+      ? prefs.symbol : '';
+
     $('plan').hidden = !prefs.plan;
     $('plan').textContent = e.plan ? e.plan.symbol+' · Entry '+e.plan.entry+' · SL '+e.plan.stop+' · TP '+e.plan.target+
       ' · Size includes friction and a 0.01 lot cap per full $1,000. Editing pair, side, order or distances switches to manual.' :
@@ -700,7 +704,6 @@ function mount(root) {
     prefs.direction = row.direction;
     prefs.loggedId = null;
     prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
-    $('pick').value = '';
     say(''); fillForm(); savePrefs(); renderResults();
   }
 
