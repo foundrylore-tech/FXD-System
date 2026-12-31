@@ -16,7 +16,7 @@ test('One manual overlay exposes the full shortlist without trade planning filte
   assert.ok(pine.includes('chartGap=basketOK?f_gap(baseScore,quoteScore):0'));
   assert.match(pine,/^basketOK=chartOK and allowed and clockOK and continuous and miss==0$/m);
   assert.match(pine,/^ready=visualOK and sameFeed$/m);
-  assert.match(pine,/^showP=.*and showBias$/m);
+  assert.match(pine,/^showP=.*and basketOK$/m);
   assert.match(pine,/^drawOK=chartOK and allowed and clockOK$/m);
   assert.match(pine,/^fresh=ready and barstate.isrealtime and not live and not stale/m);
   const pairs=[...pine.matchAll(/=f_pair\("([A-Z]+)",v(\w+),v(\w+),t(\w+),t(\w+)\)/g)];
@@ -49,7 +49,9 @@ test('Only levels on the pullback side are highlighted and the zone is optional'
   assert.match(pine,/pip=syminfo.currency=="JPY"\?0.01:0.0001/);
   assert.match(pine,/pull=enabled and visualOK and not stale and \(\(chartGap>0 and v<px\) or \(chartGap<0 and v>px\)\)/);
   assert.match(pine,/pad=pull and radius>0\?radius:float\(na\)/);
-  assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\),box.set_rightbottom\(zone,bar_index\+3,y-pad\)/);
+  assert.match(pine,/^rightReach=input.int\(12,/m);
+  assert.match(pine,/endX=bar_index\+rightReach/);
+  assert.match(pine,/box.set_lefttop\(zone,start,y\+pad\),box.set_rightbottom\(zone,lx,y-pad\)/);
 });
 
 // Translate just the fixed offsets from f_prior into array indices, using broker
@@ -206,13 +208,16 @@ test('Mixed-feed charts retain selected-broker levels and tint without unlocking
   }
 });
 
-test('NO BIAS hides both boards in every mode, retaining neutral levels and distinct WAIT state',()=>{
-  assert.match(pine,/table.cell\(board,1,0,noBias\?"NO BIAS":status,tooltip=noBias\?skipText/);
-  assert.equal(pine.match(/^table.cell\(board,\d,\d,noBias\?"":.*bgcolor=noBias\?clearBg:/gm).length,3);
+test('NO BIAS keeps both boards visible once synced, while WAIT still hides them',()=>{
+  assert.match(pine,/biasText=showBias\?f_dir\(chartGap\)\+" "\+str.tostring\(math.abs\(chartGap\)\):noBias\?"NO BIAS":"-"/);
+  assert.match(pine,/^table.cell\(board,1,0,status,tooltip=noBias\?skipText\+" \| "\+feedHint:feedHint/m);
+  assert.match(pine,/^table.cell\(board,1,1,biasText,bgcolor=biasInk/m);
   assert.match(pine,/^f_col.*showP\?.*bgcolor=showP\?bg:clearBg/m);
   for (const view of ['Both','Scores','Pairs','Chart only']) {
     const s=overlayState({chartGap:0,view});
-    assert.ok(s.noBias && !s.showP && !s.showS && s.enabled && !s.pull);
+    assert.ok(s.noBias && s.enabled && !s.pull);
+    assert.equal(s.showP,['Both','Pairs'].includes(view));
+    assert.equal(s.showS,['Both','Scores'].includes(view));
     const sync=overlayState({chartGap:0,view,miss:1});
     assert.ok(!sync.noBias && !sync.showP && !sync.showS && sync.status==='WAIT');
     const active=overlayState({chartGap:6,view,v:1.26});
