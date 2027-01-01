@@ -42,7 +42,7 @@ const Config = {
       'FXD FINAL direction and minimum gap confirmed; typed scores double-checked',
       'Buy at support or sell at resistance; no chasing a breakout',
       'TP is at the next structure and at least 50 pips',
-      'SL fits the TP bracket (TP ÷ 2, 3, 4 or 5)',
+      'SL fits the TP bracket (÷2, ÷3 or ÷4, manual review at 300+ pips)',
       'Lot is at most 0.01 per $1,000',
       'Triggered trades stay within 2% total if this one fills',
       'No triggered trade already on the same currency',

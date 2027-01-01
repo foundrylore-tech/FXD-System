@@ -24,6 +24,15 @@
             <div class="pl-fields">${['H1 close',...names].map((label,i)=>
               `<label>${label}<input type="text" inputmode="decimal" autocomplete="off" id="plan-p${i}"></label>`).join('')}</div>
             <p>Use the same feed and hour. Enter the previous day, week and month highs and lows.</p>
+            <details id="plan-more"><summary>ADR14, ADV &amp; re-entry · demo</summary>
+              <div class="pl-fields">
+                <label>ADR14 (pips)<input id="plan-adr" inputmode="decimal"></label>
+                <label>Bias driver<select id="plan-driver"><option value="">Unknown</option><option>H1</option><option>H4</option><option>D1</option></select></label>
+                <label>H1 projection<select id="plan-projection"><option value="">Unknown</option><option>BUY</option><option>SELL</option><option>OFF</option></select></label>
+                <label>Stopped entry price<input id="plan-previous" inputmode="decimal"></label>
+              </div>
+              <p>Enter a stopped entry only for a retry with the same confirmed bias. H1 projection shifts the daily box alone. Show ADV on TradingView to include this data in the hourly export.</p>
+            </details>
           </div>
         </section>
         <section class="pl-panel">
@@ -38,7 +47,8 @@
       </section>`;
     const fields = Array.from({length:7},(_,i)=>$('p'+i));
     let version = '', state, selected, exclusion;
-    const clear = () => fields.forEach(el => el.value = '');
+    const extras = ['adr','driver','projection','previous'];
+    const clear = () => [...fields,...extras.map($)].forEach(el => el.value = '');
     const message = (parent, text, cls='') => {
       const el = document.createElement('div');
       el.className = cls;
@@ -74,7 +84,8 @@
       if (!selected) return message(box,'Waiting for a qualifying pair.');
       if (fields.some(el=>!el.value.trim())) return message(box,'Enter all seven prices or paste a planner alert.');
       try {
-        const p = plan(state.current,state.gap,selected,fields.map(el=>el.value.trim()));
+        const options=Object.fromEntries(extras.map(key=>[key,$(key).value.trim()]));
+        const p = plan(state.current,state.gap,selected,fields.map(el=>el.value.trim()),options);
         if (p.support) message(box,'Support · '+p.support+'\nResistance · '+p.resistance,'pl-range');
         if (p.reason) return message(box,p.reason,'pl-warn');
         $('head').textContent = side(p)+' LIMIT · '+p.symbol;
@@ -87,6 +98,19 @@
           box.append(line);
         }
         message(box,'Minimum 1:'+p.rr+(p.extended?' · Extended past closer levels':''),'pl-note');
+        if (p.deeper) message(box,'Next entry used to reach the 50p minimum.','pl-note');
+        message(box,'+1R at '+p.oneR+(p.obstacle?' · Earlier level '+p.obstacle:'')+' · Review SL after costs.','pl-note');
+        const {adr,driver,projection}=p.options;
+        const multi=adr && p.route>adr;
+        message(box,'To entry + TP = '+p.route+'p'+(adr?' / ADR14 '+adr+'p = '+(p.route/adr).toFixed(2)+'×':' · ADR14 unknown')+
+          ' · '+(driver||'TF unknown')+' · H1 projection '+(projection||'unknown'),multi?'pl-warn':'pl-note');
+        if (multi) message(box,'May span sessions. This ratio does not predict duration.','pl-note');
+        if (driver==='H4' || driver==='D1')
+          message(box,driver==='H4'?'Check weekly ADV on Thu/Fri.':'Check monthly ADV in the last week of the month.','pl-note');
+        if (p.skip) {
+          message(box,'Demo SKIP · H1 drives bias, route exceeds ADR14 and projected bias drops or flips.','pl-warn');
+          return;
+        }
         if (Date.now()-p.stamp>=3600000) {
           message(box,'Historical preview only. Refresh the hourly scores and prices.','pl-warn');
           return;
@@ -127,11 +151,11 @@
       }
     }
     $('pair').onchange = () => refresh($('pair').value);
-    fields.forEach(el=>el.oninput=render);
+    [...fields,...extras.map($)].forEach(el=>el.oninput=render);
     $('apply').onclick = () => { refresh(); const p=render(); if (p) handoff(p); };
     $('import').onclick = () => {
       try {
-        const {current,gap,symbol,prices} = parseAlert($('alert').value);
+        const {current,gap,symbol,prices,options} = parseAlert($('alert').value);
         const old=FXD.load();
         if (old.current && current.at<old.current.at) throw Error('Alert predates your saved close.');
         const hit=FXD.evaluate(current,gap).shortlist.find(x=>x.symbol===symbol);
@@ -143,7 +167,10 @@
         root.dispatchEvent(new CustomEvent('wagfx:matrix-updated'));
         refresh(symbol);
         clear();
-        if (hit) fields.forEach((el,i)=>el.value=prices[i]);
+        if (hit) {
+          fields.forEach((el,i)=>el.value=prices[i]);
+          for (const [key,value] of Object.entries(options)) $(key).value=value;
+        }
         render();
         $('error').textContent='';
         $('alert').value='';

@@ -28,14 +28,16 @@ test('Extend short targets, skip missing sides, ignore exact close and group ide
   const pick = prices=>run({...sample,prices});
   const p = pick([1.101,1.102,1.10,1.11,1.10,1.101,1.08]);
   assert.deepEqual([p.extended,p.targetName,p.rr,p.sl,p.entryName],[true,'PWH',3,33.3,'PDL']);
-  assert.match(pick([1.101,1.102,1.10,1.10499,1.10,1.101,1.08]).reason,/50/);
+  const deeper=pick([1.101,1.102,1.10,1.10499,1.10,1.101,1.08]);
+  assert.deepEqual([deeper.entryName,deeper.targetName,deeper.deeper,deeper.tp],['PML','PDH',true,220]);
+  assert.match(pick([1.101,1.102,1.10,1.10499,1.10,1.101,1.10]).reason,/50/);
   assert.match(pick([1.08,1.102,1.10,1.11,1.10,1.101,1.08]).reason,/pullback/);
   assert.match(pick([1.3,1.102,1.10,1.11,1.10,1.101,1.08]).reason,/50/);
   assert.throws(()=>pick([1.101,1.09,1.10,1.11,1.10,1.101,1.08]),/below/);
 });
 
 test('Every tier boundary uses integer tenths and risk rounds down for JPY as well',()=>{
-  for (const [units,ratio] of [[499,0],[500,2],[999,2],[1000,3],[1999,3],[2000,4],[2999,4],[3000,5],[3999,5],[4000,0]]) {
+  for (const [units,ratio] of [[499,0],[500,2],[999,2],[1000,3],[1999,3],[2000,4],[2999,4],[3000,0],[3999,0],[4000,0]]) {
     for (const jpy of [false,true]) {
       const a = parseAlert(sep);
       const scale = jpy?1000:100000;
@@ -43,8 +45,8 @@ test('Every tier boundary uses integer tenths and risk rounds down for JPY as we
         a.symbol='EURJPY';
         a.current.text=a.current.text.replace('JPY i','JPY -6');
       }
-      const p=run({...a,prices:[120050,120000+units,120000,119900,119800,119900,119800].map(x=>x/scale)});
-      if (!ratio) assert.match(p.reason,units===499?/50/:/400/);
+      const p=run({...a,prices:[120050,120000+units,120000,120000,120000,120000,120000].map(x=>x/scale)});
+      if (!ratio) assert.match(p.reason,units===499?/50/:/300/);
       else {
         assert.equal(p.rr,ratio);
         assert.equal(p.sl,Math.floor(units/ratio)/10);
@@ -69,9 +71,9 @@ test('Pending watch distinguishes loss of bias, flip, feed and time changes',()=
   assert.equal(monitor(t,m,p.stamp),'Bias matches');
   assert.match(monitor(t,m,p.stamp+3600000),/stale/);
   assert.match(monitor(t,{...m,info:{feed:'FX'}}),/feed/);
-  assert.match(monitor(t,{...m,shortlist:[]}),/removed/);
-  assert.match(monitor(t,{...m,shortlist:[run(parseAlert(jan))]}),/flipped/);
-  assert.equal(monitor({...t,status:'Open'},m),'');
+  assert.match(monitor(t,{...m,shortlist:[]},p.stamp),/removed/);
+  assert.match(monitor(t,{...m,shortlist:[run(parseAlert(jan))]},p.stamp),/flipped/);
+  assert.equal(monitor({...t,status:'Open'},m,p.stamp),'');
 });
 
 test('Manual chart exports an FXD2 snapshot without a trade recommendation',()=>{
@@ -83,7 +85,7 @@ test('Manual chart exports an FXD2 snapshot without a trade recommendation',()=>
   assert.match(line,/^exportRow="FXD2\|"\+broker.*syminfo.ticker.*str.tostring\(minGap\).*scores/);
   assert.deepEqual([...line.matchAll(/fmt\((\w+)\)/g)].map(m=>m[1]),['px','dh','dl','wh','wl','mh','ml']);
   assert.match(pine,/canExport=.*ready and not stale and levelsOK and prev and barstate.isrealtime and timeframe.period=="60"/);
-  assert.match(pine,/if canExport\s+alert\(exportRow,alert.freq_all\)\s+lastExport:=stamp/);
+  assert.match(pine,/if canExport\s+if showAdv and showBias and adrOK and advOK\s+exportRow\+=.*\s+alert\(exportRow,alert.freq_all\)\s+lastExport:=stamp/);
 });
 
 test('Paste → plan → guarded size → pending → journal → revised bias',t=>{
@@ -388,7 +390,7 @@ test('Trade setup reserves the real risk of the capped lot, costs included', t=>
 test('A blank SL follows the TP and ADR may be left out', t => {
   const {risk,change,act,values,controls} = setupGuard(t);
   for (const [k,v] of Object.entries({balance:6000,riskPct:1,friction:2})) change(k,String(v));
-  for (const [tp,sl] of [[80,40],[150,50],[300,60]]) {
+  for (const [tp,sl] of [[80,40],[150,50],[240,60]]) {
     change('tp',String(tp));
     assert.equal(risk.evaluate().v.sl,sl);
     assert.equal(controls.get('[data-k=sl]').placeholder,String(sl));
@@ -399,8 +401,11 @@ test('A blank SL follows the TP and ADR may be left out', t => {
   assert.equal(risk.evaluate().gates.some(g=>g.id==='adr'),false);
   act('journal');
   assert.equal(JSON.parse(values.get('wagfx_journal_v1'))[0].slPips,50);
-  change('tp','450');
-  assert.match(risk.evaluate().gates.find(g=>g.id==='rr').text,/400 pips/);
+  for (const n of ['300','399.9','450']) {
+    change('tp',n);
+    assert.equal(risk.evaluate().autoSl,null);
+    assert.match(risk.evaluate().gates.find(g=>g.id==='rr').text,/300 pips/);
+  }
 });
 
 test('Edit opens Quick add, updates the same record and cancels without modifying risk', t=>{
@@ -524,4 +529,87 @@ test('Planner keeps an excluded symbol visible instead of switching to an unrela
   planner.refresh('AUDUSD');
   assert.equal(get('p0').disabled,false);
   assert.equal(get('pair').value,'AUDUSD');
+});
+
+test('Optional R1 export is backward compatible and ADV veto is H1-only above ADR14',()=>{
+  const row=parseAlert(sep+'|R1|100.50|H1|OFF');
+  const build=(options)=>plan(row.current,row.gap,row.symbol,row.prices,options);
+  const p=build(row.options);
+  assert.deepEqual([p.route,p.oneR,p.skip],[144.3,'1.11404',true]);
+  assert.equal(build({}).skip,false);
+  assert.equal(build({...row.options,adr:144.3}).skip,false);
+  for(const driver of ['H4','D1']) assert.equal(build({...row.options,driver}).skip,false);
+  assert.equal(build({...row.options,projection:'BUY'}).skip,false);
+  assert.equal(build({...row.options,projection:'SELL'}).skip,true);
+  for(const suffix of ['R1|0|H1|BUY','R1|100|H2|OFF','R1|10.3|H1|OTHER','R2|40|D1|SELL'])
+    assert.throws(()=>parseAlert(sep+'|'+suffix));
+  assert.deepEqual(parseAlert(jan).options,{});
+});
+
+test('Retry requires a strictly deeper level. SELL fallback mirrors BUY',()=>{
+  const r=parseAlert(jan);
+  const p=plan(r.current,r.gap,r.symbol,r.prices,{previous:'1.03308'});
+  assert.equal(p.entry,'1.03430');
+  assert.equal(p.oneR,'1.03042');
+  assert.match(plan(r.current,r.gap,r.symbol,r.prices,{previous:'1.07000'}).reason,/pullback/);
+  const d=plan(r.current,r.gap,r.symbol,[1.101,1.102,1.10,1.102,1.10,1.11,1.10]);
+  assert.deepEqual([d.entryName,d.tp,d.deeper],['PMH',100,true]);
+});
+
+test('Stale, missing and wrong-feed scores must never instruct cancellation',()=>{
+  const p=run(parseAlert(sep)), t={...p,status:'Pending',plan:p};
+  const m={info:{feed:'OANDA'},stamp:p.stamp,shortlist:[]};
+  for (const ctx of [{}, {...m,info:{feed:'FX'}}, {...m,stamp:p.stamp-3600000}])
+    assert.doesNotMatch(monitor(t,ctx,p.stamp),/cancel/);
+  assert.match(monitor(t,m,p.stamp+3600000),/stale/);
+  assert.match(monitor(t,m,p.stamp),/cancel at broker/);
+  assert.match(monitor({...t,status:'Open'},m,p.stamp),/review exit/);
+});
+
+test('Rulebook weeks roll on Monday PH. Protected and opposite-side currency conflicts count',()=>{
+  const {Book}=WagFXRisk;
+  const now=Date.parse('2026-12-27T16:00Z');
+  const prefs={lossWeek:'2026-12-28',lossPct:'3.99'};
+  const draft={symbol:'USDJPY',direction:'SHORT',retry:true};
+  const m={info:{feed:'OANDA'},stamp:now,shortlist:[draft]};
+  const check=rows=>Book.rulebook(rows,draft,prefs,m,now);
+  assert.match(Book.weekly(prefs,now-1),/Update/);
+  assert.equal(check([]),'');
+  for(const status of ['Open','Positive-SL-Risk-Free','Pending'])
+    assert.match(check([{symbol:'EURUSD',direction:'SHORT',status}]),/USD/);
+  const old={...draft,status:'Closed',createdAt:new Date(now-1000).toISOString()};
+  assert.equal(check([old]),'');
+  assert.match(check([{...old,filledAt:new Date(now).toISOString()}]),/Re-entry/);
+  assert.match(Book.weekly({...prefs,lossPct:4},now),/4%/);
+  assert.match(Book.weekly({...prefs,lossPct:''},now),/Update/);
+});
+
+test('Rulebook demo blocks overlaps, reconciles actual fills, and pauses retries after a close',t=>{
+  const {add,select,role,change,values,risk,list,update}=orderManager(t);
+  const at=new Date(Date.now()+28800000).toISOString().slice(0,13)+':00';
+  const {current,gap}=parseAlert(jan.replace('2025-01-20T11:00',at));
+  values.set(FXD.key,JSON.stringify({v:1,current,gap,previous:null,source:'fxd'}));
+  risk.refresh();
+  select('mode','rulebook');
+  add('EURUSD',24);
+  assert.equal(list().length,0);
+  change('lossPct','4');
+  add('EURUSD',24);
+  assert.equal(list().length,0);
+  change('lossPct','0');
+  role('retry').checked=true;
+  add('EURUSD',24);
+  assert.equal(list()[0].retry,true);
+  add('AUDUSD',20);
+  assert.equal(list().length,1);
+  update('EURUSD','Open');
+  update('EURUSD','Closed');
+  assert.match(role('warnings').innerHTML,/Update closed loss/);
+  change('lossPct','1');
+  role('retry').checked=true;
+  add('EURUSD',20);
+  assert.match(role('bookmsg').textContent,/Re-entry/);
+  assert.equal(list().length,1);
+  add('EURUSD',20,'Open','usd',true);
+  assert.equal(list().length,2);
 });

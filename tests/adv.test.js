@@ -136,3 +136,10 @@ test('2024 and 2025 EURUSD spot checks at approximate live screenshot prices',()
   assert.deepEqual(votes(1.03011,[[1.0937,1.0332],[1.0437,1.0177],[1.0331,1.0261]]),[-1,0,0]);
   assert.equal(FXD.vote(1.11695,1.0948,1.0710),1);
 });
+
+test('ADR14 uses completed native days and H1 projection leaves monthly and weekly votes unchanged',()=>{
+  assert.match(live,/request\.security\(src,"1D",\[ta\.sma\(high-low,14\)\[1\],time,time_close\],lookahead=barmerge.lookahead_on/);
+  assert.ok(live.includes('f_nextDay(i)=>f_final(counts.get(i*6),counts.get(i*6+1),counts.get(i*6+5))'));
+  assert.ok(live.includes('exportRow+="|R1|"+adrText+"|"+driver+"|"+nextDir'));
+  assert.ok(live.includes('table.clear(board,0,0,1,showAdv?19:10)'));
+});

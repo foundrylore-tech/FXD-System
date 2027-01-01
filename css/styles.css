@@ -221,7 +221,8 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-a
 #wfx-risk .book .muted{color:#b2c3d7}
 #wfx-risk .book p{margin:6px 0}
 #wfx-risk .book summary{padding:12px 0;font-weight:700;cursor:pointer;color:var(--accent)}
-#wfx-risk .book .broker-check{display:flex;align-items:center;gap:6px;font-size:13px;min-height:44px}
+#wfx-risk .broker-check[hidden]{display:none!important}
+#wfx-risk .broker-check{display:flex;align-items:center;gap:6px;font-size:13px;min-height:44px}
 #wfx-risk .broker-check input{width:18px;height:18px}
 #wfx-risk .ticket{border-top:1px solid var(--border);padding:11px 0;line-height:1.6;font-size:13px}
 #wfx-risk .ticket-head b{font-size:15px}

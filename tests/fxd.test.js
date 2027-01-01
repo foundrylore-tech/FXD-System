@@ -104,7 +104,7 @@ test('Risk Guard and journal use only FXD and preserve historical records',()=>{
   saved.set(FXD.key,'broken');
   assert.equal(Store.matrix().error,true);
   assert.equal(saved.get('wagfx_matrix_v1'),legacy);
-  assert.deepEqual([49,50,99,100,199,200,299,300,399,400].map(n=>Calc.bracket(n)?.req),[undefined,2,2,3,3,4,4,5,5,undefined]);
+  assert.deepEqual([49,50,99,100,199,200,299,300,399,400].map(n=>Calc.bracket(n)?.req),[undefined,2,2,3,3,4,4,undefined,undefined,undefined]);
   assert.equal(Calc.bracket(400).beyond,true);
 });
 

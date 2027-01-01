@@ -58,7 +58,6 @@ const Calc = {
     if (tp < 100) return { req: 2, range: '50–99p' };
     if (tp < 200) return { req: 3, range: '100–199p' };
     if (tp < 300) return { req: 4, range: '200–299p' };
-    if (tp < 400) return { req: 5, range: '300–399p' };
     return { beyond: true };
   },
 
@@ -103,7 +102,44 @@ const Calc = {
 const LIMIT = 2, EPS = 1e-9, PROTECTED = 'Positive-SL-Risk-Free';
 const active = t => t.status === 'Open' || t.status === 'Pending';
 const positive = n => Number.isFinite(n) && n > 0;
+// Calendar week starts Monday 00:00 in Manila. Weekly losses are manually
+// reconciled with the broker, since a journal date may be an entry date.
+function phWeek(ms=Date.now()) {
+  const d = new Date(ms + 28800000);
+  if (!Number.isFinite(d.getTime())) return null;
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay()+6)%7);
+  return d.toISOString().slice(0,10);
+}
+const modeOf = value => ['coach','rulebook'].includes(value) ? value : 'strict';
 const Book = {
+  weekly(prefs, now=Date.now()) {
+    const n=Number(prefs.lossPct);
+    if (prefs.lossWeek!==phWeek(now) || !String(prefs.lossPct??'').trim() || !Number.isFinite(n) || n<0)
+      return 'Update closed loss % for this PH week';
+    return n>=4 ? 'Weekly stop reached (4%)' : '';
+  },
+
+  conflicts(list, symbol) {
+    const currencies=[symbol.slice(0,3),symbol.slice(3)];
+    return currencies.filter(c=>list.some(t=>(active(t)||t.status===PROTECTED) && (t.symbol.startsWith(c)||t.symbol.endsWith(c))));
+  },
+
+  rulebook(list, draft, prefs, matrix, now=Date.now()) {
+    const stop=Book.weekly(prefs,now);
+    if (stop) return stop;
+    const overlap=Book.conflicts(list,draft.symbol);
+    if (overlap.length) return 'Currency already reserved or open: '+overlap.join(', ');
+    if (!matrix.info || !Number.isFinite(matrix.stamp) || now-matrix.stamp>=3600000 || matrix.stamp>now)
+      return 'Refresh confirmed H1 scores';
+    if (!matrix.shortlist.some(r=>r.symbol===draft.symbol && r.direction===draft.direction))
+      return 'No matching confirmed bias';
+    if (draft.retry && list.some(t=>t.retry && t.symbol===draft.symbol &&
+        ['Open',PROTECTED,'Closed'].includes(t.status) &&
+        phWeek(Date.parse(t.filledAt || t.createdAt))===phWeek(now)))
+      return 'Re-entry already used this PH week';
+    return '';
+  },
+
   risk(t, balance) {
     return t.riskUSD != null && positive(balance) ? t.riskUSD / balance * 100 : t.riskPct;
   },
@@ -261,13 +297,14 @@ function mount(root) {
   const saved = Store.read(Config.KEYS.prefs).data;
   const prefs = Object.assign({}, DEFAULTS, saved || {});
   delete prefs.includeCHF;
-  prefs.mode = prefs.mode === 'coach' ? 'coach' : 'strict';
+  prefs.mode = modeOf(prefs.mode);
   prefs.cap = prefs.cap > 0 && prefs.cap <= Config.CAP_MAX ? Number(prefs.cap) : Config.CAP_DEFAULT;
   prefs.rates = Object.assign({}, prefs.rates);
   prefs.rateAt = Object.assign({}, prefs.rateAt);
   if (!ALL_PAIRS.includes(prefs.symbol)) prefs.symbol = 'EURUSD';
   // ADR and pips traveled belong to one day; never carry them over
-  if (prefs.marketDay !== phDay()) { prefs.adr = ''; prefs.traveled = ''; }
+  if (prefs.lossWeek!==phWeek()) prefs.lossPct='';
+  if (prefs.marketDay !== phDay() || prefs.adrPeriod!==14) { prefs.adr = ''; prefs.traveled = ''; }
 
   let matrix = Store.matrix();
   let store = Store.trades();
@@ -290,7 +327,12 @@ function mount(root) {
         ${field('balance', 'Balance (USD)', 'placeholder="e.g. 6000"')}
         <label class="field">Risk mode<select data-role="mode">
           <option value="strict">Strict</option><option value="coach">Coach · Demo</option>
+          <option value="rulebook">Rulebook v0.1 · Demo</option>
         </select></label>
+      </div>
+      <div data-role="weekly" hidden>
+        ${field('lossPct','Closed losses this week (%) · enter 0 if none','placeholder="e.g. 1.25"')}
+        <p class="muted">Mon 00:00 PH. Enter total realized losses after costs as a positive % of week-start balance. Update after each close. Pause at 4% and check pending orders.</p>
       </div>
       <div data-role="summary" aria-live="polite"></div>
       <div data-role="tracked" class="muted"></div>
@@ -311,6 +353,7 @@ function mount(root) {
           <label class="field">Status<select data-role="qstatus"><option>Pending</option><option>Open</option><option>Watchlist</option></select></label>
           <button data-act="quick" class="primary">Save order</button>
         </div>
+        <label class="broker-check" data-role="retryBox" hidden><input data-role="retry" type="checkbox"> Re-entry after SL · same bias, deeper level</label>
         <button data-act="cancel-edit" hidden>Cancel edit</button>
         <div data-role="qbias" class="muted" aria-live="polite"></div>
         <label class="broker-check"><input data-role="existing" type="checkbox"> Already placed at broker</label>
@@ -325,6 +368,7 @@ function mount(root) {
     <div data-role="plan" class="alert" hidden></div>
     <section class="card" data-role="setup">
       <h2>Trade setup</h2>
+      <label class="broker-check" data-role="setupRetryBox" hidden><input data-role="setupRetry" type="checkbox"> Re-entry after SL · same bias, deeper level</label>
       <div class="grid">
         ${field('riskPct', 'Max risk per trade (%)')}
         <label class="field">Pair<select data-k="symbol"></select></label>
@@ -339,7 +383,7 @@ function mount(root) {
         ${field('sl', 'Structural SL (pips) · blank = TP rule')}
         ${field('tp', 'Structural TP (pips)')}
         ${field('friction', 'Friction: spread + slippage (pips)')}
-        ${field('adr', '10-day ADR (pips) · optional')}
+        ${field('adr', '14-day ADR (pips) · optional')}
         ${field('traveled', 'Pips traveled · optional')}
         <label class="field" data-role="ratebox"><span data-role="ratelabel"></span>
           <input data-role="rate" type="number" inputmode="decimal" min="0" step="any"></label>
@@ -384,6 +428,7 @@ function mount(root) {
 
   function savePrefs() {
     prefs.marketDay = phDay();
+    prefs.adrPeriod=14;
     if (!Store.write(Config.KEYS.prefs, prefs)) notifyBook('Settings could not be saved. Check storage.', true);
   }
 
@@ -431,8 +476,8 @@ function mount(root) {
       const {current, gap} = global.FXD.load();
       if (!current || p.at !== current.at || p.feed !== current.feed || p.threshold !== gap ||
           p.symbol !== prefs.symbol || p.direction !== prefs.direction || prefs.orderType !== 'LIMIT') return null;
-      const fresh = global.FXDPlanner.plan(current, gap, p.symbol, p.prices);
-      if (fresh.reason || fresh.direction !== p.direction || fresh.gap !== p.gap ||
+      const fresh = global.FXDPlanner.plan(current, gap, p.symbol, p.prices, p.options);
+      if (fresh.reason || fresh.skip || fresh.direction !== p.direction || fresh.gap !== p.gap ||
           fresh.sl !== +prefs.sl || fresh.tp !== +prefs.tp ||
           fresh.entry !== p.entry || fresh.stop !== p.stop || fresh.target !== p.target ||
           Date.now()-fresh.stamp >= 3600000) return null;
@@ -442,10 +487,11 @@ function mount(root) {
 
   function applyPlan(p) {
     matrix = Store.matrix();
-    if (!matrix.info || matrix.info.at !== p.at || matrix.info.feed !== p.feed ||
+    if (p.skip || !matrix.info || matrix.info.at !== p.at || matrix.info.feed !== p.feed ||
         !matrix.shortlist.some(r=>r.symbol===p.symbol && r.direction===p.direction)) return false;
     Object.assign(prefs,{symbol:p.symbol,direction:p.direction,orderType:'LIMIT',sl:String(p.sl),
       tp:String(p.tp),adr:'',traveled:'',loggedId:null,plan:p});
+    $('setupRetry').checked=!!p.options?.previous;
     fillForm(); savePrefs(); renderResults();
     say('Review balance, costs, ADR and existing exposure before tracking.');
     if (positive(num(prefs.balance))) setTimeout(()=>$('setup').scrollIntoView?.({block:'start'}),0);
@@ -501,12 +547,12 @@ function mount(root) {
 
     // 4. R:R bracket
     const br = v.tp > 0 ? Calc.bracket(v.tp) : null;
-    if (!rr && br?.beyond) gate('rr', 'WAIT', 'R:R bracket', 'No verified bracket at 400 pips or more. Set the SL from structure.');
+    if (!rr && br?.beyond) gate('rr', 'WAIT', 'R:R bracket', 'No verified bracket at 300 pips or more. Set the SL from structure.');
     else if (!rr) gate('rr', 'WAIT', 'R:R bracket', 'Enter SL, TP and friction.');
     else if (!br) gate('rr', 'FAIL', 'R:R bracket', 'No bracket below 50 pips.');
     else if (autoSl !== null) gate('rr', 'PASS', 'R:R bracket', `SL ${autoSl}p = TP ÷ ${br.req} (${br.range}).`);
     else if (br.beyond)
-      gate('rr', 'WARN', 'R:R bracket', 'No verified bracket at 400 pips or more. Review manually.');
+      gate('rr', 'WARN', 'R:R bracket', 'No verified bracket at 300 pips or more. Review manually.');
     else if (rr.nominal + 1e-9 < br.req)
       gate('rr', 'FAIL', 'R:R bracket', `${br.range} needs at least 1:${br.req}; this is 1:${fmt(rr.nominal)}. SL must be ${+(Math.floor(v.tp / br.req * 10) / 10)}p or less, only if structure allows.`);
     else gate('rr', 'PASS', 'R:R bracket', `1:${fmt(rr.nominal)} meets 1:${br.req} for ${br.range}.`);
@@ -528,6 +574,11 @@ function mount(root) {
     const add = !logged && v.riskPct > 0 ? (lotUSD === null ? v.riskPct : lotUSD / v.balance * 100) : 0;
     const draft = {symbol:prefs.symbol, direction:prefs.direction, riskPct:add,
       status:prefs.orderType === 'LIMIT' ? 'Pending' : 'Open'};
+    draft.retry=!!plan?.options?.previous || (prefs.mode==='rulebook' && $('setupRetry').checked);
+    if (prefs.mode==='rulebook' && !logged) {
+      const issue=Book.rulebook(store.list,draft,prefs,matrix);
+      gate('rules',issue?'FAIL':'PASS','Rulebook v0.1',issue || 'Weekly budget, bias and currency reservation checked.');
+    }
     const check = Book.assess(store.list,draft,v.balance,prefs.cap,prefs.mode);
     if (!store.readable) gate('corr','FAIL','Currency exposure','Check saved exposure before continuing.');
     else if (!(v.riskPct > 0)) gate('corr','WAIT','Currency exposure','Enter a risk %.');
@@ -560,7 +611,7 @@ function mount(root) {
 
     const has = s => gates.some(g => g.status === s);
     const verdict = has('FAIL') ? 'FAIL' : has('WAIT') ? 'INCOMPLETE' : has('WARN') ? 'CAUTION' : 'PASS';
-    return { v, pip, lot, lotUSD, autoSl, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
+    return { retry:draft.retry, v, pip, lot, lotUSD, autoSl, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
   }
 
   /* ---------- rendering ---------- */
@@ -586,9 +637,11 @@ function mount(root) {
     const e = current = evaluate();
     const { v, pip, lot, rr, adr } = e;
 
+    $('setupRetry').disabled=!!e.plan?.options?.previous;
+    if ($('setupRetry').disabled) $('setupRetry').checked=true;
     $('plan').hidden = !prefs.plan;
     $('plan').textContent = e.plan ? e.plan.symbol+' · Entry '+e.plan.entry+' · SL '+e.plan.stop+' · TP '+e.plan.target+
-      ' · Size includes friction and a 0.01 lot cap per full $1,000. Editing pair, side, order or distances switches to manual.' :
+      ' · +1R '+e.plan.oneR+' · Review protection after costs. Size includes friction and a 0.01 lot cap per full $1,000. Editing pair, side, order or distances switches to manual.' :
       'Plan expired or changed. Return to Trade Planner for a fresh plan.';
     input('orderType').options[0].textContent = prefs.direction === 'LONG' ? 'Buy Limit' : 'Sell Limit';
     root.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', b.dataset.dir === prefs.direction));
@@ -649,7 +702,11 @@ function mount(root) {
     const money = p => positive(balance) ? '$'+fmt(balance*p/100) : '—';
     const label = p => s.needsBalance ? '—' : pct(p);
     const metric = (name,p) => `<div><small>${name}</small><b>${money(p)}</b>${label(p)}</div>`;
-    $('policy').textContent = coach
+    const rulebook=prefs.mode==='rulebook';
+    $('weekly').hidden=$('retryBox').hidden=$('setupRetryBox').hidden=!rulebook;
+    $('policy').textContent = rulebook
+      ? 'Rulebook demo · Strict 2% combined. Reserve each currency once, including protected positions. Mark retries manually (one per pair per PH week).'
+      : coach
       ? 'Coach demo · Open risk is capped at 2%. Pending orders can fill together and exceed it. No automatic cancellations.'
       : 'Strict · Reserve up to 2% for open and pending combined. Keep extra ideas on the watchlist.';
     $('summary').innerHTML = '';
@@ -687,7 +744,17 @@ function mount(root) {
       if (breaches.length) alerts.push('Above '+pct(prefs.cap)+' if filled · '+breaches.join(', '));
     }
     const reviews = new Map(s.pending.map(t=>[t, Book.review(t,s,balance,prefs.cap)]));
-    const flagged = s.pending.filter(t=>reviews.get(t).length);
+    if (rulebook) {
+      const pause=Book.weekly(prefs);
+      if (pause) alerts.push(pause+' · pause new entries and review pending orders.');
+      for (const t of s.pending) {
+        const shared=Book.conflicts(store.list.filter(x=>x!==t),t.symbol);
+        if (shared.length) reviews.get(t).push('Shared currency '+shared.join(', '));
+        const status=global.FXDPlanner.monitor(t,matrix);
+        if (status.startsWith('Review')) reviews.get(t).push(status);
+      }
+    }
+    const flagged = s.pending.filter(t=>reviews.get(t).some(reason=>!reason.startsWith('Review') || reason.includes('cancel at broker')));
     if (flagged.length && !s.needsBalance) alerts.push('Review for cancellation · '+flagged.map(t=>t.symbol).join(', '));
     $('warnings').innerHTML = alerts.length ? `<div class="alert ${s.full || !coach?'c-loss':'c-warn'}">${alerts.join('<br>')}</div>` : '';
 
@@ -699,6 +766,12 @@ function mount(root) {
     };
     function ticket(t) {
       const risk = Book.risk(t,balance), notes = reviews.get(t) || [];
+      if (rulebook && (t.status==='Open' || t.status===PROTECTED)) {
+        const status=global.FXDPlanner.monitor(t,matrix);
+        if (status) notes.push(status);
+        if (Book.conflicts(store.list.filter(x=>x!==t && x.status!=='Pending'),t.symbol).length)
+          notes.push('Currency already open on another trade');
+      }
       const side = t.direction === 'LONG' ? 'BUY' : 'SELL';
       const buttons = actions[t.status];
       const status = t.status===PROTECTED?'SL protected':t.status;
@@ -709,7 +782,7 @@ function mount(root) {
       const description = t.status===PROTECTED?'Excluded · original '+amountText:amountText;
       return `<article class="ticket">
         <div class="ticket-head"><b>${t.symbol} <span class="${side==='BUY'?'c-win':'c-loss'}">${side}</span></b>
-          <strong>${status}</strong></div>
+          <strong>${status}${t.retry?' · Retry':''}</strong></div>
         <div>${description}${buttons?'':' · '+date}</div>
         ${positive(t.stopUSD)?'<div class="muted">Estimated SL $'+fmt(t.stopUSD)+' · '+fmt(t.lots)+' lot</div>':''}
         ${notes.length?'<div class="c-warn">Review · '+notes.join(' · ')+'</div>':''}
@@ -750,9 +823,10 @@ function mount(root) {
     if (!positive(balance)) { notifyBook('Enter balance first.',true); return false; }
     const others = original ? store.list.filter(row=>row.id!==original.id) : store.list;
     const check = Book.assess(others,ticket,balance,prefs.cap,prefs.mode);
-    if (!check.blocked) return true;
-    const reason = check.duplicate ? 'Pending order already logged for '+ticket.symbol :
-      check.aggregate==='FAIL' ? 'Exceeds 2% risk limit' : 'Exceeds currency cap';
+    const issue=prefs.mode==='rulebook' ? Book.rulebook(others,ticket,prefs,Store.matrix()) : '';
+    if (!check.blocked && !issue) return true;
+    const reason = issue || (check.duplicate ? 'Pending order already logged for '+ticket.symbol :
+      check.aggregate==='FAIL' ? 'Exceeds 2% risk limit' : 'Exceeds currency cap');
     if (existing && global.confirm(reason+'. Confirm this matches an actual order already at your broker?')) return true;
     notifyBook(reason+'. Use Watchlist for ideas or verify existing broker orders.',true);
     return false;
@@ -760,6 +834,7 @@ function mount(root) {
 
   function resetQuick() {
     editingOrder = null;
+    $('retry').checked=false;
     $('qtitle').textContent = '+ Quick add order';
     $('qpair').innerHTML = Config.PAIRS.map(s=>'<option>'+s+'</option>').join('');
     $('qstatus').innerHTML = '<option>Pending</option><option>Open</option><option>Watchlist</option>';
@@ -778,6 +853,7 @@ function mount(root) {
     $('quick').open = true;
     $('qtitle').textContent = 'Quick add order · Edit '+t.symbol;
     if (!Config.PAIRS.includes(t.symbol)) $('qpair').innerHTML += '<option>'+t.symbol+'</option>';
+    $('retry').checked=!!t.retry;
     $('qpair').value = t.symbol;
     $('qside').value = t.direction;
     const units = t.riskUSD == null || (t.riskUnit==='pct' && positive(num(prefs.balance))) ? 'pct' : 'usd';
@@ -814,6 +890,7 @@ function mount(root) {
       return notifyBook('Enter a valid pair, side and risk of at least $0.01.',true);
     const now = new Date().toISOString();
     const fields = {symbol,direction,status,riskPct,riskUSD,riskUnit:$('qunit').value,pair:Calc.label(symbol)};
+    if (prefs.mode==='rulebook') fields.retry=!!$('retry').checked;
     if (original) {
       const prior = status===original.status ? original : Book.change(original,status,now);
       if (!prior || (status===PROTECTED && original.status!==PROTECTED))
@@ -826,7 +903,7 @@ function mount(root) {
       if (changedPair || Math.abs(oldRisk-riskPct)>EPS) {
         delete t.plan; delete t.stopUSD; delete t.lots;
       }
-      if (active(t) && (changedPair || !active(original) || riskPct>oldRisk+EPS) &&
+      if (active(t) && (changedPair || !active(original) || riskPct>oldRisk+EPS || (t.retry && !original.retry)) &&
           !canReserve(t,$('existing').checked,original)) return;
       if (status==='Open' && original.status!=='Open' &&
           !global.confirm('Confirm '+symbol+' is open at your broker?')) return;
@@ -844,6 +921,7 @@ function mount(root) {
     if (status!=='Watchlist' && !canReserve(t,$('existing').checked)) return;
     if (commitBook([...store.list,t],symbol+' saved · '+status)) {
       $('qamount').value = '';
+      $('retry').checked=false;
       $('existing').checked = false;
     }
   }
@@ -871,6 +949,10 @@ function mount(root) {
     if (next===PROTECTED && !global.confirm('Confirmed SL at breakeven or better for '+t.symbol+'? This excludes its risk from totals. Costs and slippage can still cause a loss.')) return;
     const ok = commitBook(store.list.map(row=>row===t?updated:row),
       t.symbol+' updated · '+(updated.status===PROTECTED?'SL protected':updated.status));
+    if (ok && next==='Closed') {
+      prefs.lossPct=input('lossPct').value='';
+      savePrefs(); renderTrades(); renderResults();
+    }
     if (ok && editingOrder?.id===id) resetQuick();
     if (ok && next==='Open' && $('warnings').innerHTML)
       $('warnings').scrollIntoView?.({block:'center'});
@@ -883,7 +965,8 @@ function mount(root) {
   const say = text => { failArmed = null; $('msg').textContent = text; };
 
   function blocked(e) {
-    return e.gates.some(g => ['aggregate','corr','duplicate'].includes(g.id) && g.status === 'FAIL') ||
+    if (prefs.mode==='rulebook' && ['INCOMPLETE','FAIL'].includes(e.verdict)) return true;
+    return e.gates.some(g => ['aggregate','corr','duplicate','rules'].includes(g.id) && g.status === 'FAIL') ||
       (!!prefs.plan && (!e.plan || ['INCOMPLETE','FAIL'].includes(e.verdict)));
   }
 
@@ -912,6 +995,7 @@ function mount(root) {
     if (!passesFail('add', e)) return;
     const riskUSD = e.lotUSD ?? e.v.balance*e.v.riskPct/100;
     const trade = {
+      ...(e.retry ? {retry:true} : {}),
       ...(e.plan ? {plan:e.plan} : {}),
       riskUSD,
       ...(e.lot?.rounded > 0 ? {lots:e.lot.rounded, stopUSD:e.lot.rounded*(e.v.sl+e.v.friction)*e.pip.value} : {}),
@@ -921,6 +1005,7 @@ function mount(root) {
     };
     if (!Store.saveTrades([...store.list,trade])) { say('Could not save: browser storage is blocked or full.'); return; }
     store.list.push(trade);
+    $('setupRetry').checked=false;
     prefs.loggedId = trade.id;
     savePrefs(); renderTrades(); renderResults();
     say(`Added to exposure as ${trade.status}.`);
@@ -962,28 +1047,31 @@ function mount(root) {
     } else if (el.dataset.k) {
       const k = el.dataset.k;
       if (['symbol','orderType','sl','tp'].includes(k)) { delete prefs.plan; prefs.loggedId=null; }
+      if (k==='lossPct') prefs.lossWeek=phWeek();
       prefs[k] = el.value;
       if (k === 'symbol') {
+        $('setupRetry').checked=false;
         prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
         fillForm();
       }
       if (k === 'symbol' || k === 'riskPct') prefs.loggedId = null;
     } else return;
     say(''); savePrefs(); renderResults();
-    if (el.dataset.k==='balance') renderTrades();
+    if (['balance','lossPct'].includes(el.dataset.k)) renderTrades();
   }
 
   root.addEventListener('input', onEdit);
 
   root.addEventListener('change', e => {
     const el = e.target;
-    if (['qpair','qside'].includes(el.dataset.role)) renderQuickBias();
+    if (el.dataset.role==='setupRetry') renderResults();
+    else if (['qpair','qside'].includes(el.dataset.role)) renderQuickBias();
     else if (el.dataset.role === 'cap') {
       const c = Number(el.value);
       prefs.cap = c > 0 ? Math.min(c, Config.CAP_MAX) : Config.CAP_DEFAULT;
       el.value = prefs.cap; savePrefs(); renderTrades(); renderResults();
     } else if (el.dataset.role === 'mode') {
-      prefs.mode = el.value==='coach' ? 'coach' : 'strict';
+      prefs.mode = modeOf(el.value);
       say(''); savePrefs(); renderTrades(); renderResults();
     }
   });
@@ -1003,7 +1091,10 @@ function mount(root) {
     const saved = Store.read(Config.KEYS.prefs).data;
     if (saved) {
       prefs.balance = saved.balance ?? '';
-      prefs.mode = saved.mode === 'coach' ? 'coach' : 'strict';
+      prefs.mode = modeOf(saved.mode);
+      prefs.lossWeek=saved.lossWeek;
+      prefs.lossPct=saved.lossWeek===phWeek()?saved.lossPct:'';
+      input('lossPct').value=prefs.lossPct??'';
       prefs.cap = saved.cap > 0 && saved.cap <= Config.CAP_MAX ? Number(saved.cap) : Config.CAP_DEFAULT;
       input('balance').value = prefs.balance;
       $('mode').value = prefs.mode;
@@ -1020,7 +1111,13 @@ function mount(root) {
   const tick = () => {
     clock = Clock.state(new Date());
     const hour = Math.floor(Date.now() / 3600000);
-    if (renderClock() || previousHour !== hour) { renderResults(); renderQuickBias(); }
+    if (renderClock() || previousHour !== hour) {
+      if (prefs.mode==='rulebook') {
+        if (prefs.lossWeek!==phWeek()) prefs.lossPct=input('lossPct').value='';
+        renderTrades();
+      }
+      renderResults(); renderQuickBias();
+    }
     previousHour = hour;
   };
   fillForm(); renderQuickBias(); renderTrades(); renderClock(); renderResults();

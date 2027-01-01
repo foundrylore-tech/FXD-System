@@ -4,7 +4,7 @@ mode=input.string("Confirmed H1","Scoring",options=["Confirmed H1","Live Preview
 minGap=input.int(5,"Minimum gap",minval=5,maxval=12)
 view=input.string("Pairs","Dashboard",options=["Pairs","Both","Scores","Chart only"],tooltip="Pairs and Scores stay visible on NO BIAS.")
 boardPos=input.string("Top Right","Header position",options=["Top Right","Middle Right","Top Left"],tooltip="Avoid title overlap.")
-showAdv=input.bool(false,"Show ADV 1+2 (experimental)",tooltip="Scores or Both. Display only.")
+showAdv=input.bool(false,"Show ADV 1+2 (experimental)",tooltip="Adds ADR14 and projected pair bias after shifting only H1. Scores or Both shows all ADV rows. BASIC stays unchanged.")
 side=input.string("Left","Pair list",options=["Right","Left"])
 sizeIn=input.string("Small","Font",options=["Tiny","Small","Normal"])
 showM=input.bool(false,"Monthly box / D1")
@@ -163,7 +163,14 @@ ink=#EAF3FF, navy=#132339, mono=font.family_monospace
 showS=(view=="Both" or view=="Scores") and basketOK
 showP=(view=="Both" or view=="Pairs") and basketOK
 tblPos=boardPos=="Middle Right"?position.middle_right:boardPos=="Top Left"?position.top_left:position.top_right
-var board=table.new(tblPos,2,showAdv?19:11)
+// Freeze the monthly and weekly votes. Only the daily box rolls in this scenario.
+f_nextDay(i)=>f_final(counts.get(i*6),counts.get(i*6+1),counts.get(i*6+5))
+driver=showBias?f_tfName(f_ptf(baseScore,quoteScore,frames.get(f_base(syminfo.ticker)),frames.get(f_quote(syminfo.ticker)))):"-"
+nextDir=advOK and basketOK?f_dir(f_gap(f_nextDay(f_base(syminfo.ticker)),f_nextDay(f_quote(syminfo.ticker)))):"?"
+[range14,dayStart,dayEnd]=request.security(src,"1D",[ta.sma(high-low,14)[1],time,time_close],lookahead=barmerge.lookahead_on,ignore_invalid_symbol=true,calc_bars_count=40)
+adrOK=dayStart<ct and ct<=dayEnd and range14>0
+adrText=adrOK?str.tostring(range14/(syminfo.currency=="JPY"?0.01:0.0001),"0.00"):"?"
+var board=table.new(tblPos,2,showAdv?20:11)
 var watch=table.new(side=="Left"?position.bottom_left:position.bottom_right,2,1)
 // Dashboard
 f_row(i,s,v,bg)=>
@@ -171,7 +178,7 @@ f_row(i,s,v,bg)=>
     table.cell(board,1,i,v,text_color=color.white,bgcolor=bg,text_size=sz,text_font_family=mono)
 f_counts(n,j)=>f_text(n,counts.get(j),counts.get(j+1),counts.get(j+2))
 if barstate.islast
-    table.clear(board,0,0,1,showAdv?18:10)
+    table.clear(board,0,0,1,showAdv?19:10)
     table.clear(watch,0,0,1,0)
     chartText=syminfo.basecurrency+" "+f_fin(baseScore)+"   "+syminfo.currency+" "+f_fin(quoteScore)
     table.cell(board,0,0,info,bgcolor=head,text_color=ink,text_size=sz,text_halign=text.align_left)
@@ -188,6 +195,8 @@ if barstate.islast
             f_row(i+3,f_counts(n,i*6),values.get(i),v==99?#AA5800:v>=4?#087957:v<=-4?#BA3949:#3C526A)
             if showAdv
                 f_row(i+12,advOK?f_counts(n,i*6+3):"","",navy)
+    if showAdv and visualOK
+        f_row(19,"ADR14 "+adrText+"p | "+driver,"H1→ "+nextDir,#5B4383)
     if showP
         buys="BUY   Gap TF"+(longs==""?"\n   -":longs)
         sells="SELL  Gap TF"+(shorts==""?"\n   -":shorts)
@@ -244,6 +253,8 @@ if fresh and notify=="Bias changes" and changes!=""
 varip int lastExport=na
 canExport=notify=="Hourly export" and chartCt==ct and ready and not stale and levelsOK and prev and barstate.isrealtime and timeframe.period=="60" and (na(lastExport) or stamp>lastExport)
 if canExport
+    if showAdv and showBias and adrOK and advOK
+        exportRow+="|R1|"+adrText+"|"+driver+"|"+nextDir
     alert(exportRow,alert.freq_all)
     lastExport:=stamp
 // END FXD BIAS + LINES
