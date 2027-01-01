@@ -279,7 +279,7 @@ const Store = {
     try {
       const {gap, current} = global.FXD.load();
       const data = current && global.FXD.evaluate(current, gap);
-      return {shortlist: data?.shortlist || [], excluded: data?.excluded || [], stamp: data?.stamp,
+      return {plannerSources:current?.plannerSources, shortlist: data?.shortlist || [], excluded: data?.excluded || [], stamp: data?.stamp,
         info: current && {at: current.at, feed: current.feed, format: current.format, gap}};
     } catch {
       return {shortlist: [], error: true};
@@ -439,6 +439,7 @@ function mount(root) {
     root.querySelectorAll('[data-k]').forEach(el => {
       el.value = prefs[el.dataset.k];
     });
+    $('setupRetry').checked = prefs.setupRetry===true;
     $('mode').value = prefs.mode;
     $('cap').value = prefs.cap;
     fillRate();
@@ -477,7 +478,7 @@ function mount(root) {
       if (!current || p.at !== current.at || p.feed !== current.feed || p.threshold !== gap ||
           p.symbol !== prefs.symbol || p.direction !== prefs.direction || prefs.orderType !== 'LIMIT') return null;
       const fresh = global.FXDPlanner.plan(current, gap, p.symbol, p.prices, p.options);
-      if (fresh.reason || fresh.skip || fresh.direction !== p.direction || fresh.gap !== p.gap ||
+      if (fresh.source!==p.source || fresh.reason || fresh.skip || fresh.direction !== p.direction || fresh.gap !== p.gap ||
           fresh.sl !== +prefs.sl || fresh.tp !== +prefs.tp ||
           fresh.entry !== p.entry || fresh.stop !== p.stop || fresh.target !== p.target ||
           Date.now()-fresh.stamp >= 3600000) return null;
@@ -487,11 +488,11 @@ function mount(root) {
 
   function applyPlan(p) {
     matrix = Store.matrix();
-    if (p.skip || !matrix.info || matrix.info.at !== p.at || matrix.info.feed !== p.feed ||
+    if (p.skip || p.source!==matrix.plannerSources?.[p.symbol] || !matrix.info || matrix.info.at !== p.at || matrix.info.feed !== p.feed ||
         !matrix.shortlist.some(r=>r.symbol===p.symbol && r.direction===p.direction)) return false;
     Object.assign(prefs,{symbol:p.symbol,direction:p.direction,orderType:'LIMIT',sl:String(p.sl),
       tp:String(p.tp),adr:'',traveled:'',loggedId:null,plan:p});
-    $('setupRetry').checked=!!p.options?.previous;
+    prefs.setupRetry=!!p.options?.previous;
     fillForm(); savePrefs(); renderResults();
     say('Review balance, costs, ADR and existing exposure before tracking.');
     if (positive(num(prefs.balance))) setTimeout(()=>$('setup').scrollIntoView?.({block:'start'}),0);
@@ -519,7 +520,7 @@ function mount(root) {
     const gate = (id, status, title, text) => gates.push({ id, status, title, text });
 
     if (prefs.plan) {
-      if (!plan) gate('plan','FAIL','Planner','Plan expired or bias changed. Refresh in Trade Planner.');
+      if (!plan) gate('plan','FAIL','Planner','Plan expired or changed. Refresh in Trade Planner.');
       if (!(v.friction >= 0 && v.friction < v.tp)) gate('cost','FAIL','Costs','Check friction against target distance.');
       if (store.list.some(t=>t.id!==prefs.loggedId && t.symbol===prefs.symbol && t.status==='Pending'))
         gate('duplicate','FAIL','Pending order','Review the existing pending ticket for this pair.');
@@ -568,13 +569,21 @@ function mount(root) {
       else gate('adr', 'PASS', 'ADR feasibility', usage);
     }
 
-    const logged = store.list.some(t => t.id === prefs.loggedId && active(t));
+    const ticket = store.list.find(t => t.id === prefs.loggedId && active(t));
+    const logged = !!ticket;
+    // Recalculating a draft never reprices an already reserved ticket.
+    const changed = logged && (lotUSD===null || Math.abs(ticket.riskUSD-lotUSD)>EPS ||
+      ticket.lots!==lot?.rounded || (ticket.sizing && (ticket.sizing.frictionPips!==v.friction ||
+        ticket.sizing.pipValue!==pip.value || ticket.sizing.balance!==v.balance)));
+    if (changed) gate('saved','WARN','Saved exposure',
+      ticket.sizing ? 'New sizing is a preview. Journal uses the saved ticket risk of $'+fmt(ticket.riskUSD)+'.' :
+      'Sizing changed. Restore the original inputs before sending this older ticket to Journal.');
     const base = Calc.exposure(store.list, v.balance);
     const legs = Calc.legs(prefs.symbol, prefs.direction);
     const add = !logged && v.riskPct > 0 ? (lotUSD === null ? v.riskPct : lotUSD / v.balance * 100) : 0;
     const draft = {symbol:prefs.symbol, direction:prefs.direction, riskPct:add,
       status:prefs.orderType === 'LIMIT' ? 'Pending' : 'Open'};
-    draft.retry=!!plan?.options?.previous || (prefs.mode==='rulebook' && $('setupRetry').checked);
+    draft.retry=!!plan?.options?.previous || (prefs.mode==='rulebook' && (prefs.setupRetry===true || prefs.orderType==='MANUAL'));
     if (prefs.mode==='rulebook' && !logged) {
       const issue=Book.rulebook(store.list,draft,prefs,matrix);
       gate('rules',issue?'FAIL':'PASS','Rulebook v0.1',issue || 'Weekly budget, bias and currency reservation checked.');
@@ -611,7 +620,7 @@ function mount(root) {
 
     const has = s => gates.some(g => g.status === s);
     const verdict = has('FAIL') ? 'FAIL' : has('WAIT') ? 'INCOMPLETE' : has('WARN') ? 'CAUTION' : 'PASS';
-    return { retry:draft.retry, v, pip, lot, lotUSD, autoSl, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
+    return { ticket, changed, retry:draft.retry, v, pip, lot, lotUSD, autoSl, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
   }
 
   /* ---------- rendering ---------- */
@@ -637,8 +646,8 @@ function mount(root) {
     const e = current = evaluate();
     const { v, pip, lot, rr, adr } = e;
 
-    $('setupRetry').disabled=!!e.plan?.options?.previous;
-    if ($('setupRetry').disabled) $('setupRetry').checked=true;
+    $('setupRetry').disabled=!!e.plan?.options?.previous || prefs.orderType==='MANUAL';
+    $('setupRetry').checked=$('setupRetry').disabled || prefs.setupRetry===true;
     $('plan').hidden = !prefs.plan;
     $('plan').textContent = e.plan ? e.plan.symbol+' · Entry '+e.plan.entry+' · SL '+e.plan.stop+' · TP '+e.plan.target+
       ' · +1R '+e.plan.oneR+' · Review protection after costs. Size includes friction and a 0.01 lot cap per full $1,000. Editing pair, side, order or distances switches to manual.' :
@@ -655,7 +664,7 @@ function mount(root) {
       stat('Micro lots (0.01)', lot ? lot.micro : '—'),
       stat('Balance cap (lots)', lot ? lot.cap.toFixed(2) : '—'),
       stat('Requested risk budget', lot ? '$' + fmt(lot.dollarRisk) : '—'),
-      stat('Loss if SL hit, with friction', lot && v.friction >= 0 ? '$' + fmt(lot.rounded * (v.sl + v.friction) * pip.value) : '—'),
+      stat(e.changed?'Preview loss with friction':'Loss if SL hit, with friction', lot && v.friction >= 0 ? '$' + fmt(lot.rounded * (v.sl + v.friction) * pip.value) : '—'),
       stat('Nominal R:R', rr ? '1:' + fmt(rr.nominal) : '—'),
       stat('Net R:R after friction', rr ? '1:' + fmt(rr.net) : '—'),
       stat('Net breakeven win rate', rr && rr.breakeven !== null ? fmt(rr.breakeven, 1) + '%' : '—'),
@@ -669,7 +678,9 @@ function mount(root) {
         <div><b>${g.title}</b><div class="muted">${g.text}</div></div></div>`).join('');
 
     input('sl').placeholder = e.autoSl === null ? '' : String(e.autoSl);
-    root.querySelector('[data-act=journal]').disabled = !lot || !rr || lot.rounded < 0.01 || (prefs.plan && (!e.plan || e.verdict === 'FAIL')) || journaled === signature();
+    const journalButton=root.querySelector('[data-act=journal]');
+    journalButton.textContent=e.changed && e.ticket.sizing?'Send saved ticket to Journal':'Send Trade to Journal';
+    journalButton.disabled = !canJournal(e);
     root.querySelector('[data-act=add]').disabled = !positive(v.balance) || !positive(v.riskPct) || e.logged || !store.readable || blocked(e);
     renderExposure(e);
   }
@@ -901,7 +912,7 @@ function mount(root) {
       const t = {...prior,...fields,updatedAt:now};
       const oldRisk = Book.risk(original,balance);
       if (changedPair || Math.abs(oldRisk-riskPct)>EPS) {
-        delete t.plan; delete t.stopUSD; delete t.lots;
+        delete t.plan; delete t.stopUSD; delete t.lots; delete t.sizing;
       }
       if (active(t) && (changedPair || !active(original) || riskPct>oldRisk+EPS || (t.retry && !original.retry)) &&
           !canReserve(t,$('existing').checked,original)) return;
@@ -998,33 +1009,50 @@ function mount(root) {
       ...(e.retry ? {retry:true} : {}),
       ...(e.plan ? {plan:e.plan} : {}),
       riskUSD,
-      ...(e.lot?.rounded > 0 ? {lots:e.lot.rounded, stopUSD:e.lot.rounded*(e.v.sl+e.v.friction)*e.pip.value} : {}),
+      ...(e.lot?.rounded > 0 ? {lots:e.lot.rounded, stopUSD:riskUSD} : {}),
+      ...(e.lotUSD!==null && e.rr ? {sizing:journalSizing(e)} : {}),
       id: newId(), symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction,
       riskPct: riskUSD / e.v.balance * 100, status: prefs.orderType === 'LIMIT' ? 'Pending' : 'Open',
       orderType: prefs.orderType, createdAt: new Date().toISOString()
     };
     if (!Store.saveTrades([...store.list,trade])) { say('Could not save: browser storage is blocked or full.'); return; }
     store.list.push(trade);
-    $('setupRetry').checked=false;
+    prefs.setupRetry=false;
     prefs.loggedId = trade.id;
     savePrefs(); renderTrades(); renderResults();
     say(`Added to exposure as ${trade.status}.`);
   }
 
+  function journalSizing(e) {
+    return {
+      balance:e.v.balance, riskPct:e.lotUSD/e.v.balance*100, dollarRisk:e.lotUSD,
+      slPips:e.v.sl, tpPips:e.v.tp, frictionPips:e.v.friction,
+      pipValue:e.pip.value, conversionRate:prefs.rates[prefs.symbol.slice(3)] || null,
+      lotsExact:e.lot.exact, lots:e.lot.rounded,
+      nominalRR:e.rr.nominal, netRR:e.rr.net, breakevenWinRate:e.rr.breakeven
+    };
+  }
+
+  function journalKey(e) {
+    return e.ticket ? 'ticket:'+e.ticket.id : signature();
+  }
+
+  function canJournal(e) {
+    return store.readable && e.lotUSD!==null && !!e.rr && !(e.changed && !e.ticket.sizing) &&
+      !(prefs.plan && (!e.plan || e.verdict==='FAIL')) && journaled!==journalKey(e);
+  }
+
   function sendJournal() {
     clock = Clock.state(new Date());
+    store = Store.trades();
+    matrix = Store.matrix();
     const e = evaluate();
-    if (!e.lot || !e.rr || e.lot.rounded < 0.01 || (prefs.plan && !e.plan)) return;
-    if (!passesFail('journal', e)) return;
-    const quote = prefs.symbol.slice(3);
+    if (!canJournal(e) || !passesFail('journal', e)) return;
     const ok = Store.pushJournal({
       v: 1, id: newId(), createdAt: new Date().toISOString(), createdAtPHT: clock.time,
       symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction, orderType: prefs.orderType,
-      balance: e.v.balance, riskPct: e.lotUSD / e.v.balance * 100, dollarRisk: e.lot.rounded * (e.v.sl + e.v.friction) * e.pip.value,
-      slPips: e.v.sl, tpPips: e.v.tp, frictionPips: e.v.friction,
-      pipValue: e.pip.value, conversionRate: prefs.rates[quote] || null,
-      lotsExact: e.lot.exact, lots: e.lot.rounded,
-      nominalRR: e.rr.nominal, netRR: e.rr.net, breakevenWinRate: e.rr.breakeven,
+      ...(e.ticket?.sizing || journalSizing(e)),
+      ...(e.ticket ? {exposureId:e.ticket.id} : {}),
       adrPips: e.adr ? e.v.adr : null, traveledPips: e.adr ? e.v.traveled : null,
       pctRemainingADR: e.adr && Number.isFinite(e.adr.pct) ? e.adr.pct : null,
       verdict: e.verdict, gates: e.gates.map(g => ({ id: g.id, status: g.status, note: g.text })),
@@ -1032,7 +1060,7 @@ function mount(root) {
         mode:'Demo Forward Test', notes:'FXD plan · '+e.plan.at.replace('T',' ')+' PH · Confirm actual fill before recording results.'} : {}),
       matrix: e.ctx
     });
-    if (ok) journaled = signature();
+    if (ok) journaled = journalKey(e);
     renderResults();
     say(ok ? `Sent to journal (verdict: ${e.verdict}).`
            : 'Not saved: storage is blocked, or wagfx_journal_v1 has an unknown format.');
@@ -1050,7 +1078,7 @@ function mount(root) {
       if (k==='lossPct') prefs.lossWeek=phWeek();
       prefs[k] = el.value;
       if (k === 'symbol') {
-        $('setupRetry').checked=false;
+        prefs.setupRetry=false;
         prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
         fillForm();
       }
@@ -1064,7 +1092,10 @@ function mount(root) {
 
   root.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset.role==='setupRetry') renderResults();
+    if (el.dataset.role==='setupRetry') {
+      prefs.setupRetry=el.checked;
+      say(''); savePrefs(); renderResults();
+    }
     else if (['qpair','qside'].includes(el.dataset.role)) renderQuickBias();
     else if (el.dataset.role === 'cap') {
       const c = Number(el.value);
@@ -1079,7 +1110,15 @@ function mount(root) {
   root.addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn) return;
-    if (btn.dataset.dir) { if (prefs.direction !== btn.dataset.dir) delete prefs.plan; prefs.direction = btn.dataset.dir; prefs.loggedId = null; say(''); savePrefs(); renderResults(); }
+    if (btn.dataset.dir) {
+      if (prefs.direction !== btn.dataset.dir) {
+        delete prefs.plan;
+        prefs.setupRetry=false;
+        prefs.loggedId=null;
+        prefs.direction=btn.dataset.dir;
+      }
+      say(''); savePrefs(); renderResults();
+    }
     else if (btn.dataset.act === 'add') addTrade();
     else if (btn.dataset.act === 'journal') sendJournal();
     else if (btn.dataset.act==='quick') quickAdd();

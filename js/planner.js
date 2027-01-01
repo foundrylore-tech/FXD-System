@@ -27,7 +27,8 @@
     const resistance = levels.find(l => l.v > ref);
     const name = v => names[values.indexOf(v)];
     const label = l => l ? name(l.v) + ' ' + price(symbol,l.v) : 'None';
-    const context = {...row, stamp, feed:snapshot.feed, at:snapshot.at, threshold:gap, prices:prices.map(String),
+    const source = snapshot.plannerSources?.[symbol];
+    const context = {...row, source, stamp, feed:snapshot.feed, at:snapshot.at, threshold:gap, prices:prices.map(String),
       support:label(support), resistance:label(resistance)};
     const sign = row.direction === 'LONG' ? 1 : -1;
     // Keep the target beyond the close. Retry farther pullbacks only when
@@ -86,6 +87,9 @@
     prices.forEach(x => ticks(symbol,x));
     for (let i=1; i<=5; i+=2) if (+prices[i] < +prices[i+1]) throw Error('Check the previous ranges.');
     FXD.evaluate(current,gap);
+    // Pair-specific inputs can change even when the hourly FINAL scores do not.
+    current.plannerSources = {[symbol]:JSON.stringify([prices.map(Number),Number(options.adr)||null,
+      options.driver||'',options.projection||''])};
     return {current, gap, symbol, prices, options};
   }
 
@@ -101,6 +105,8 @@
       const reason=hit?'bias flipped':'bias removed';
       return 'Review · '+reason+(pending?' · cancel at broker':' · review exit, protect gains if possible, never widen SL');
     }
+    if (ticket.plan?.stamp===matrix.stamp && ticket.plan.source!==matrix.plannerSources?.[ticket.symbol])
+      return 'Review · updated Planner inputs';
     if (!pending) return '';
     return ticket.plan && ticket.plan.stamp !== matrix.stamp ? 'Bias matches · recheck levels' : 'Bias matches';
   }

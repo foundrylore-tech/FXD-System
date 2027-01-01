@@ -67,7 +67,8 @@ test('Invalid and malformed imports fail before persistence',()=>{
 test('Pending watch distinguishes loss of bias, flip, feed and time changes',()=>{
   const p = run(parseAlert(sep));
   const t = {...p,status:'Pending',plan:p};
-  const m = {info:{feed:'OANDA'},stamp:p.stamp,shortlist:[p]};
+  const m = {info:{feed:'OANDA'},stamp:p.stamp,shortlist:[p],plannerSources:{EURUSD:p.source}};
+  assert.match(monitor(t,{...m,plannerSources:{EURUSD:'changed'}},p.stamp),/updated Planner/);
   assert.equal(monitor(t,m,p.stamp),'Bias matches');
   assert.match(monitor(t,m,p.stamp+3600000),/stale/);
   assert.match(monitor(t,{...m,info:{feed:'FX'}}),/feed/);
@@ -88,14 +89,21 @@ test('Manual chart exports an FXD2 snapshot without a trade recommendation',()=>
   assert.match(pine,/if canExport\s+if showAdv and showBias and adrOK and advOK\s+exportRow\+=.*\s+alert\(exportRow,alert.freq_all\)\s+lastExport:=stamp/);
 });
 
-test('Paste → plan → guarded size → pending → journal → revised bias',t=>{
-  const {risk,ui,controls,values,change,act} = setupGuard(t);
+function setupPlanner(t) {
+  const guard=setupGuard(t);
+  const {risk,ui,controls}=guard;
+  let planner;
   const timer=global.setInterval;
   global.setInterval=()=>0;
-  try { FXDPlanner.mount(ui,p=>assert.ok(risk.applyPlan(p))); }
+  try { planner=FXDPlanner.mount(ui,p=>assert.ok(risk.applyPlan(p))); }
   finally { global.setInterval=timer; }
   const get=s=>controls.get('#plan-'+s);
   const paste=s=>{get('alert').value=s;get('import').onclick();assert.equal(get('error').textContent,'');};
+  return {...guard,get,paste,planner};
+}
+
+test('Paste → plan → guarded size → pending → journal → revised bias',t=>{
+  const {risk,get,paste,values,change,act}=setupPlanner(t);
   paste(sep);
   assert.equal(get('apply').hidden,true);
   const at=new Date(Date.now()+28800000).toISOString().slice(0,13)+':00';
@@ -612,4 +620,117 @@ test('Rulebook demo blocks overlaps, reconciles actual fills, and pauses retries
   assert.equal(list().length,1);
   add('EURUSD',20,'Open','usd',true);
   assert.equal(list().length,2);
+});
+
+const thisHour = () => sep.replace('2024-09-20T14:00',new Date(Date.now()+28800000).toISOString().slice(0,13)+':00');
+
+test('Same-close SKIP invalidates handoff only for the updated pair',t=>{
+  const {risk,get,paste,change,act,values}=setupPlanner(t);
+  const line=thisHour();
+  change('balance','6000');
+  paste(line+'|R1|100.00|H1|BUY');
+  get('apply').onclick();
+  const first=risk.evaluate().plan;
+  assert.ok(first);
+  paste(line+'|R1|100|H1|BUY');
+  paste(line.replace('EURUSD','GBPUSD'));
+  assert.ok(risk.evaluate().plan);
+  paste(line+'|R1|100.00|H1|OFF');
+  assert.equal(get('apply').hidden,true);
+  assert.equal(risk.evaluate().plan,null);
+  assert.equal(risk.applyPlan(first),false);
+  act('add'); act('add'); act('journal');
+  assert.equal(WagFXRisk.Store.trades().list.length,0);
+  assert.ok(!values.has('wagfx_journal_v1'));
+  paste(line+'|R1|101|H1|BUY');
+  assert.equal(risk.evaluate().plan,null);
+  get('apply').onclick();
+  assert.ok(risk.evaluate().plan);
+  paste(line.replace('1.11695','1.11694')+'|R1|101|H1|BUY');
+  assert.equal(risk.evaluate().plan,null);
+});
+
+test('Rulebook weekly re-entry stays blocked after restoring the manual setup',t=>{
+  const {guard,select,change,role,risk,act,list,values}=orderManager(t);
+  const {current,gap}=parseAlert(thisHour());
+  values.set(FXD.key,JSON.stringify({v:1,current,gap,previous:null,source:'fxd'}));
+  WagFXRisk.Store.saveTrades([{id:'earlier',symbol:'EURUSD',direction:'LONG',status:'Closed',
+    createdAt:new Date().toISOString(),riskPct:0.4,retry:true}]);
+  risk.refresh();
+  select('mode','rulebook');
+  change('lossPct','0.4'); change('tp','80'); change('sl','40');
+  assert.equal(risk.evaluate().gates.find(g=>g.id==='rules').status,'PASS');
+  role('setupRetry').checked=true;
+  guard.change({target:role('setupRetry')});
+  const restored=WagFXRisk.mount(guard);
+  t.after(()=>restored.destroy());
+  assert.equal(role('setupRetry').checked,true);
+  assert.match(restored.evaluate().gates.find(g=>g.id==='rules').text,/Re-entry already used/);
+  act('add'); act('add');
+  assert.equal(list().length,1);
+  role('setupRetry').checked=false;
+  guard.change({target:role('setupRetry')});
+  change('orderType','MANUAL');
+  assert.equal(role('setupRetry').disabled,true);
+  assert.match(restored.evaluate().gates.find(g=>g.id==='rules').text,/Re-entry already used/);
+  change('orderType','LIMIT');
+  role('setupRetry').checked=true;
+  guard.change({target:role('setupRetry')});
+  change('symbol','GBPUSD');
+  assert.equal(role('setupRetry').checked,false);
+});
+
+test('Journal keeps saved exposure costs when friction changes, including after reload',t=>{
+  const {risk,guard,get,paste,act,values,change}=setupPlanner(t);
+  change('balance','6000'); change('friction','2');
+  paste(thisHour());
+  get('apply').onclick();
+  act('add');
+  const [ticket]=WagFXRisk.Store.trades().list;
+  assert.equal(ticket.riskUSD.toFixed(2),'24.24');
+  change('friction','10');
+  assert.equal(risk.evaluate().lotUSD.toFixed(2),'29.04');
+  const restored=WagFXRisk.mount(guard);
+  t.after(()=>restored.destroy());
+  assert.equal(restored.evaluate().changed,true);
+  act('journal'); change('friction','5'); act('journal');
+  const rows=JSON.parse(values.get('wagfx_journal_v1'));
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].exposureId,ticket.id);
+  assert.equal(rows[0].dollarRisk,ticket.riskUSD);
+  assert.equal(rows[0].lots,0.06);
+  assert.equal(rows[0].frictionPips,2);
+  assert.equal(rows[0].netRR,ticket.sizing.netRR);
+});
+
+test('Planner budget reflects Rulebook weekly pause and other modes',t=>{
+  const {planner,get,guard,controls,change}=setupPlanner(t);
+  const mode=controls.get('[data-role=mode]');
+  change('balance','6000');
+  for (const [value,label] of [['strict','Strict'],['coach','Coach demo'],['rulebook','Rulebook']]) {
+    mode.value=value;
+    guard.change({target:mode});
+    planner.refresh();
+    assert.ok(get('budget').textContent.startsWith(label));
+  }
+  change('lossPct','4'); planner.refresh();
+  assert.match(get('budget').textContent,/Weekly stop/);
+  change('lossPct','0'); planner.refresh();
+  assert.doesNotMatch(get('budget').textContent,/Weekly stop/);
+});
+
+test('Older tickets without saved sizing cannot send a changed estimate to Journal',t=>{
+  const {risk,get,paste,act,values,change}=setupPlanner(t);
+  change('balance','6000');
+  paste(thisHour());
+  get('apply').onclick();
+  act('add');
+  const [ticket]=WagFXRisk.Store.trades().list;
+  delete ticket.sizing;
+  WagFXRisk.Store.saveTrades([ticket]);
+  risk.refresh();
+  change('friction','10'); act('journal');
+  assert.ok(!values.has('wagfx_journal_v1'));
+  change('friction','2'); act('journal');
+  assert.equal(JSON.parse(values.get('wagfx_journal_v1'))[0].dollarRisk,ticket.riskUSD);
 });

@@ -60,15 +60,23 @@
       const prefs = Store.read(Config.KEYS.prefs).data || {};
       const balance = Number(prefs.balance);
       const s = Book.summary(store.list, balance);
+      const rules = prefs.mode==='rulebook';
+      const mode = rules?'Rulebook v0.1 · Demo':prefs.mode==='coach'?'Coach demo':'Strict';
+      const pause = rules && Book.weekly(prefs);
       $('budget').textContent = !store.readable ? 'Check exposure storage.' : s.needsBalance ?
         'Enter balance in Risk Guard.' :
-        (prefs.mode==='coach'?'Coach demo':'Strict')+' · '+s.used.toFixed(2)+'% open · '+
+        mode+' · '+s.used.toFixed(2)+'% open · '+
         s.waiting.toFixed(2)+'% pending · '+s.total.toFixed(2)+'% if all fill · 2% limit';
-      $('budget').className = !store.readable || s.over || s.full || s.needsBalance ? 'pl-warn' : '';
+      if (pause) $('budget').textContent+=' · '+pause+' · Pause new entries and review pending orders.';
+      $('budget').className = pause || !store.readable || s.over || s.full || s.needsBalance ? 'pl-warn' : '';
       const box = $('watch');
       box.replaceChildren();
       for (const t of store.list.filter(t => t.status==='Pending')) {
         const reasons = Book.review(t,s,balance,prefs.cap || Config.CAP_DEFAULT);
+        if (rules) {
+          const shared=Book.conflicts(store.list.filter(x=>x!==t),t.symbol);
+          if (shared.length) reasons.push('Shared currency '+shared.join(', '));
+        }
         const status = [monitor(t,matrix), ...reasons].join(' · ');
         message(box, t.symbol+' '+side(t)+(t.plan?' @ '+t.plan.entry:'')+' · '+status,
           reasons.length || status.startsWith('Review')?'pl-warn':'');
@@ -162,7 +170,10 @@
         if (!confirm('Save FINAL scores and gap '+gap+' for '+current.feed+' · '+current.at.replace('T',' ')+
           ' PH?\n'+symbol+' · '+(hit?side(hit):'No bias')+'\nThis replaces the active snapshot.')) return;
         if (JSON.stringify(FXD.load())!==JSON.stringify(old)) throw Error('Snapshot changed. Retry.');
-        const previous=old.current?.at===current.at ? old.previous : old.current;
+        const sameHour=old.current?.at===current.at;
+        const previous=sameHour ? old.previous : old.current;
+        if (sameHour && old.current.feed===current.feed)
+          current.plannerSources={...old.current.plannerSources,...current.plannerSources};
         localStorage.setItem(FXD.key,JSON.stringify(FXD.validate({...old,current,gap,previous})));
         root.dispatchEvent(new CustomEvent('wagfx:matrix-updated'));
         refresh(symbol);
