@@ -1,5 +1,5 @@
 //@version=6
-indicator("FXD Bias + Lines | Manual review",shorttitle="FXD Map",overlay=true,dynamic_requests=true,calc_bars_count=120,max_boxes_count=9,max_lines_count=6,max_labels_count=6)
+indicator("FXD Bias + Lines | Manual review",shorttitle="FXD Map",overlay=true,dynamic_requests=true,calc_bars_count=600,max_boxes_count=9,max_lines_count=6,max_labels_count=6)
 mode=input.string("Confirmed H1","Scoring",options=["Confirmed H1","Live Preview"],tooltip="Previous H1 close or live preview without alerts.")
 minGap=input.int(5,"Minimum gap",minval=5,maxval=12)
 view=input.string("Pairs","Dashboard",options=["Pairs","Both","Scores","Chart only"],tooltip="Pairs and Scores stay visible on NO BIAS.")

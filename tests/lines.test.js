@@ -309,3 +309,11 @@ test('An unbiased chart keeps other pairs and preview never consumes an H1 chang
   assert.equal(tick(0).changes,'');
   assert.match(tick(5).changes,/NEW BUY >AUDUSD/);
 });
+
+test('The script calculates enough bars for the longest line and box settings', () => {
+  const calculated = Number(/calc_bars_count=(\d+),max_boxes_count/.exec(pine)[1]);
+  const max = name => Number(new RegExp('^' + name + '=input\\.int\\([^\\n]*maxval=(\\d+)', 'm').exec(pine)[1]);
+  // bar_index starts at the first calculated bar, so a drawing cannot reach further back.
+  assert.ok(calculated > max('reach'), 'line length');
+  assert.ok(calculated > max('span'), 'box width');
+});
