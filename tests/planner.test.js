@@ -226,21 +226,6 @@ test('A FAIL setup needs a second tap before it is recorded', t => {
   }
 });
 
-test('The FXD shortlist keeps showing the picked pair', t => {
-  const {risk,change,values,controls} = setupGuard(t);
-  const at = new Date(Date.now()+28800000).toISOString().slice(0,13)+':00';
-  const {current,gap} = parseAlert(sep.replace('2024-09-20T14:00',at));
-  values.set(FXD.key,JSON.stringify({v:1,current,source:'fxd',gap,previous:null}));
-  risk.refresh();
-  const {symbol} = WagFXRisk.Store.matrix().shortlist[0];
-  risk.pickFXD(symbol);
-  assert.equal(controls.get('[data-role=pick]').value,symbol);
-  risk.refresh();
-  assert.equal(controls.get('[data-role=pick]').value,symbol);
-  change('symbol','AUDCAD'); // Not on this shortlist.
-  assert.equal(controls.get('[data-role=pick]').value,'');
-});
-
 test('Exposure counts saved tickets without including the unsaved draft', t => {
   const {risk,controls} = setupGuard(t);
   const tracked = () => controls.get('[data-role=tracked]').textContent;

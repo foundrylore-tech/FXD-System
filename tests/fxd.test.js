@@ -272,27 +272,25 @@ test('Risk Guard quick pick and handoff use FINAL even with an old mode preferen
   const risk=global.WagFXRisk.mount(root);
   try {
     const gate=()=>risk.evaluate().gates.find(x=>x.id==='fxd');
-    const pick=root.querySelector('[data-role=pick]');
-    assert.equal(pick.hidden,true);
     assert.equal(gate().status,'WAIT');
     assert.match(root.querySelector('[data-k=symbol]').innerHTML,/USDCHF/);
     const current={format:'card',text:sample(cards[1]),at:cards[1].at,feed:'OANDA'};
     saved.set(FXD.key,JSON.stringify({v:1,gap:5,current,source:'legacy',previous:null}));
     risk.refresh();
-    assert.equal(pick.hidden,false);
-    risk.pickFXD('AUDUSD');
+    const pair=value=>root.input({target:{dataset:{k:'symbol'},value}});
+    const side=dir=>root.click({target:{closest:()=>({dataset:{dir}})}});
+    pair('AUDUSD'); side('SHORT');
     const stored=JSON.parse(saved.get(prefs));
     assert.deepEqual([stored.symbol,stored.direction,stored.sl,stored.tp],['AUDUSD','SHORT','','']);
     assert.doesNotMatch(root.querySelector('[data-k=symbol]').innerHTML,/CHF/);
     assert.equal(risk.evaluate().ctx.FINAL.gap,8);
     assert.equal(gate().status,'WARN'); // historical snapshot
-    pick.value='USDCAD';
-    root.change({target:pick});
-    assert.equal(JSON.parse(saved.get(prefs)).direction,'LONG');
+    side('LONG');
+    assert.equal(gate().status,'FAIL'); // wrong side is still caught
+    pair('USDCAD');
     assert.equal(risk.evaluate().ctx.FINAL.gap,9);
     saved.delete(FXD.key);
     risk.refresh();
-    assert.equal(pick.hidden,true);
     assert.equal(gate().status,'WAIT');
   } finally { risk.destroy(); }
 });

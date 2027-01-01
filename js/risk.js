@@ -322,14 +322,8 @@ function mount(root) {
     </section>
     <div data-role="clock"></div>
 
-    <section class="card" data-role="setup">
-      <h2>FXD shortlist</h2>
-      <select data-role="pick" aria-label="Shortlisted pairs"></select>
-      <div class="muted" data-role="pickinfo" style="margin-top:6px"></div>
-    </section>
-
     <div data-role="plan" class="alert" hidden></div>
-    <section class="card">
+    <section class="card" data-role="setup">
       <h2>Trade setup</h2>
       <div class="grid">
         ${field('riskPct', 'Max risk per trade (%)')}
@@ -424,18 +418,6 @@ function mount(root) {
       : skipped ? skipped.reason+(skipped.gap==null?'':' · Gap '+skipped.gap) : 'No saved bias';
     hint.textContent = matrix.info ? symbol+' · '+details+' · '+matrix.info.at.replace('T',' ')+' PH'+(stale?' · Stale':'') : 'No FXD snapshot';
     hint.className = mismatch || stale || skipped ? 'c-warn' : 'muted';
-  }
-
-  function fillPick() {
-    const {shortlist, info, error} = matrix;
-    renderQuickBias();
-    $('pick').hidden = !shortlist.length;
-    $('pick').innerHTML = '<option value="">Choose a pair…</option>' + shortlist.map(x =>
-      `<option value="${x.symbol}">${Calc.label(x.symbol)} · ${x.direction === 'LONG' ? 'Long' : 'Short'} · gap ${x.gap}</option>`
-    ).join('');
-    $('pickinfo').textContent = error ? 'Invalid FXD storage. Check your backup.' : !info ?
-      'Save a snapshot in FXD Bias first.' :
-      `${shortlist.length ? '' : 'No qualifying pairs · '}${info.at.replace('T',' ')} PH · ${info.feed} · gap ≥ ${info.gap}`;
   }
 
   function matrixContext() {
@@ -603,10 +585,6 @@ function mount(root) {
   function renderResults() {
     const e = current = evaluate();
     const { v, pip, lot, rr, adr } = e;
-
-    // Show the shortlisted pair in use. Blank once pair or side no longer matches.
-    $('pick').value = matrix.shortlist.some(x => x.symbol === prefs.symbol && x.direction === prefs.direction)
-      ? prefs.symbol : '';
 
     $('plan').hidden = !prefs.plan;
     $('plan').textContent = e.plan ? e.plan.symbol+' · Entry '+e.plan.entry+' · SL '+e.plan.stop+' · TP '+e.plan.target+
@@ -1000,9 +978,7 @@ function mount(root) {
   root.addEventListener('change', e => {
     const el = e.target;
     if (['qpair','qside'].includes(el.dataset.role)) renderQuickBias();
-    else if (el.dataset.role === 'pick' && el.value) {
-      pickFXD(el.value);
-    } else if (el.dataset.role === 'cap') {
+    else if (el.dataset.role === 'cap') {
       const c = Number(el.value);
       prefs.cap = c > 0 ? Math.min(c, Config.CAP_MAX) : Config.CAP_DEFAULT;
       el.value = prefs.cap; savePrefs(); renderTrades(); renderResults();
@@ -1034,7 +1010,7 @@ function mount(root) {
       $('cap').value = prefs.cap;
     }
     matrix = Store.matrix(); store = Store.trades();
-    fillPick(); renderTrades(); renderResults();
+    renderQuickBias(); renderTrades(); renderResults();
   }
 
   global.addEventListener('storage', refresh);
@@ -1047,20 +1023,9 @@ function mount(root) {
     if (renderClock() || previousHour !== hour) { renderResults(); renderQuickBias(); }
     previousHour = hour;
   };
-  function pickFXD(symbol) {
-    const row = matrix.shortlist.find(x => x.symbol === symbol);
-    if (!row) return;
-    delete prefs.plan;
-    prefs.symbol = row.symbol;
-    prefs.direction = row.direction;
-    prefs.loggedId = null;
-    prefs.sl = prefs.tp = prefs.adr = prefs.traveled = '';
-    say(''); fillForm(); savePrefs(); renderResults();
-  }
-
-  fillForm(); fillPick(); renderTrades(); renderClock(); renderResults();
+  fillForm(); renderQuickBias(); renderTrades(); renderClock(); renderResults();
   const timer = setInterval(tick, 1000);
-  return { refresh, pickFXD, applyPlan, destroy: () => clearInterval(timer), evaluate: () => current };
+  return { refresh, applyPlan, destroy: () => clearInterval(timer), evaluate: () => current };
 }
 
 /* ================= 6. PUBLIC API ================= */
