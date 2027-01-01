@@ -62,6 +62,12 @@ const Calc = {
     return { beyond: true };
   },
 
+  /* Coach's method: the stop comes from the target distance */
+  wagSl(tp) {
+    const br = tp > 0 ? Calc.bracket(tp) : null;
+    return br && br.req ? Math.floor(tp / br.req * 10 + 1e-9) / 10 : null;
+  },
+
   ratios(sl, tp, friction) {
     if (!(sl > 0 && tp > 0 && friction >= 0)) return null;
     const net = (tp - friction) / (sl + friction);
@@ -326,7 +332,7 @@ function mount(root) {
     <section class="card">
       <h2>Trade setup</h2>
       <div class="grid">
-        ${field('riskPct', 'Risk per trade (%)')}
+        ${field('riskPct', 'Max risk per trade (%)')}
         <label class="field">Pair<select data-k="symbol"></select></label>
         <label class="field">Order type<select data-k="orderType">
           <option value="LIMIT"></option><option value="MANUAL">Manual Re-Entry</option></select></label>
@@ -336,11 +342,11 @@ function mount(root) {
         <button class="short" data-dir="SHORT">▼ Short</button>
       </div>
       <div class="grid" style="margin-top:10px">
-        ${field('sl', 'Structural SL (pips)')}
+        ${field('sl', 'Structural SL (pips) · blank = TP rule')}
         ${field('tp', 'Structural TP (pips)')}
         ${field('friction', 'Friction: spread + slippage (pips)')}
-        ${field('adr', '10-day ADR (pips)')}
-        ${field('traveled', 'Pips traveled today')}
+        ${field('adr', '10-day ADR (pips) · optional')}
+        ${field('traveled', 'Pips traveled · optional')}
         <label class="field" data-role="ratebox"><span data-role="ratelabel"></span>
           <input data-role="rate" type="number" inputmode="decimal" min="0" step="any"></label>
       </div>
@@ -472,9 +478,13 @@ function mount(root) {
     };
     const pip = Calc.pipValue(prefs.symbol, prefs.rates);
     const plan = prefs.plan && checkedPlan(prefs.plan);
+    const autoSl = prefs.sl === '' && !prefs.plan ? Calc.wagSl(v.tp) : null;
+    if (autoSl !== null) v.sl = autoSl;
     const sizeStop = v.sl > 0 && v.friction >= 0 ? v.sl + v.friction : NaN;
     const lot = [v.balance,v.riskPct,sizeStop,pip.value].every(Number.isFinite)
       ? Calc.lots(v.balance, v.riskPct, sizeStop, pip.value) : null;
+    // What the capped lot really risks, costs included. This is what uses the 2% budget.
+    const lotUSD = lot && lot.rounded >= 0.01 ? lot.rounded * sizeStop * pip.value : null;
     const rr = Calc.ratios(v.sl, v.tp, v.friction);
     const adr = Calc.adr(v.adr, v.traveled, v.tp);
     const gates = [];
@@ -509,8 +519,10 @@ function mount(root) {
 
     // 4. R:R bracket
     const br = v.tp > 0 ? Calc.bracket(v.tp) : null;
-    if (!rr) gate('rr', 'WAIT', 'R:R bracket', 'Enter SL, TP and friction.');
+    if (!rr && br?.beyond) gate('rr', 'WAIT', 'R:R bracket', 'No verified bracket at 400 pips or more. Set the SL from structure.');
+    else if (!rr) gate('rr', 'WAIT', 'R:R bracket', 'Enter SL, TP and friction.');
     else if (!br) gate('rr', 'FAIL', 'R:R bracket', 'No bracket below 50 pips.');
+    else if (autoSl !== null) gate('rr', 'PASS', 'R:R bracket', `SL ${autoSl}p = TP ÷ ${br.req} (${br.range}).`);
     else if (br.beyond)
       gate('rr', 'WARN', 'R:R bracket', 'No verified bracket at 400 pips or more. Review manually.');
     else if (rr.nominal + 1e-9 < br.req)
@@ -518,8 +530,10 @@ function mount(root) {
     else gate('rr', 'PASS', 'R:R bracket', `1:${fmt(rr.nominal)} meets 1:${br.req} for ${br.range}.`);
 
     // 5. ADR
-    if (!adr) gate('adr', 'WAIT', 'ADR feasibility', 'Enter ADR, pips traveled and TP.');
-    else {
+    // Optional: the coach sets no ADR limit
+    if (!adr) {
+      if (prefs.adr !== '' || prefs.traveled !== '') gate('adr', 'WAIT', 'ADR feasibility', 'Enter ADR, pips traveled and TP, or clear both.');
+    } else {
       const usage = adr.remaining > 0 ? `TP needs ${fmt(adr.pct, 0)}% of the ${fmt(adr.remaining, 0)}p remaining.` : 'No ADR remaining.';
       if (adr.pct > Config.ADR_WARN)
         gate('adr', 'WARN', 'Intraday ADR', `${usage} Review the multi-day horizon and overnight costs or skip.`);
@@ -529,7 +543,7 @@ function mount(root) {
     const logged = store.list.some(t => t.id === prefs.loggedId && active(t));
     const base = Calc.exposure(store.list, v.balance);
     const legs = Calc.legs(prefs.symbol, prefs.direction);
-    const add = !logged && v.riskPct > 0 ? v.riskPct : 0;
+    const add = !logged && v.riskPct > 0 ? (lotUSD === null ? v.riskPct : lotUSD / v.balance * 100) : 0;
     const draft = {symbol:prefs.symbol, direction:prefs.direction, riskPct:add,
       status:prefs.orderType === 'LIMIT' ? 'Pending' : 'Open'};
     const check = Book.assess(store.list,draft,v.balance,prefs.cap,prefs.mode);
@@ -564,7 +578,7 @@ function mount(root) {
 
     const has = s => gates.some(g => g.status === s);
     const verdict = has('FAIL') ? 'FAIL' : has('WAIT') ? 'INCOMPLETE' : has('WARN') ? 'CAUTION' : 'PASS';
-    return { v, pip, lot, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
+    return { v, pip, lot, lotUSD, autoSl, rr, adr, gates, verdict, base, legs, add, logged, ctx, plan };
   }
 
   /* ---------- rendering ---------- */
@@ -623,6 +637,7 @@ function mount(root) {
       e.gates.map(g => `<div class="gate"><span class="badge ${tone[g.status]}">${g.status}</span>
         <div><b>${g.title}</b><div class="muted">${g.text}</div></div></div>`).join('');
 
+    input('sl').placeholder = e.autoSl === null ? '' : String(e.autoSl);
     root.querySelector('[data-act=journal]').disabled = !lot || !rr || lot.rounded < 0.01 || (prefs.plan && (!e.plan || e.verdict === 'FAIL')) || journaled === signature();
     root.querySelector('[data-act=add]').disabled = !positive(v.balance) || !positive(v.riskPct) || e.logged || !store.readable || blocked(e);
     renderExposure(e);
@@ -718,7 +733,7 @@ function mount(root) {
         <div class="ticket-head"><b>${t.symbol} <span class="${side==='BUY'?'c-win':'c-loss'}">${side}</span></b>
           <strong>${status}</strong></div>
         <div>${description}${buttons?'':' · '+date}</div>
-        ${positive(t.stopUSD)?'<div class="muted">Estimated SL $'+fmt(t.stopUSD)+' · '+fmt(t.lots)+' lot · budget reserved above</div>':''}
+        ${positive(t.stopUSD)?'<div class="muted">Estimated SL $'+fmt(t.stopUSD)+' · '+fmt(t.lots)+' lot</div>':''}
         ${notes.length?'<div class="c-warn">Review · '+notes.join(' · ')+'</div>':''}
         ${buttons?'<div class="ticket-actions">'+buttons.map(([next,name])=>
           `<button data-ticket="${t.id}" data-from="${t.status}" data-next="${next}">${name}</button>`).join('')+
@@ -917,12 +932,13 @@ function mount(root) {
       say('Enter balance and risk first.'); return;
     }
     if (!passesFail('add', e)) return;
+    const riskUSD = e.lotUSD ?? e.v.balance*e.v.riskPct/100;
     const trade = {
       ...(e.plan ? {plan:e.plan} : {}),
-      riskUSD:e.v.balance*e.v.riskPct/100,
+      riskUSD,
       ...(e.lot?.rounded > 0 ? {lots:e.lot.rounded, stopUSD:e.lot.rounded*(e.v.sl+e.v.friction)*e.pip.value} : {}),
       id: newId(), symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction,
-      riskPct: num(prefs.riskPct), status: prefs.orderType === 'LIMIT' ? 'Pending' : 'Open',
+      riskPct: riskUSD / e.v.balance * 100, status: prefs.orderType === 'LIMIT' ? 'Pending' : 'Open',
       orderType: prefs.orderType, createdAt: new Date().toISOString()
     };
     if (!Store.saveTrades([...store.list,trade])) { say('Could not save: browser storage is blocked or full.'); return; }
@@ -941,7 +957,7 @@ function mount(root) {
     const ok = Store.pushJournal({
       v: 1, id: newId(), createdAt: new Date().toISOString(), createdAtPHT: clock.time,
       symbol: prefs.symbol, pair: Calc.label(prefs.symbol), direction: prefs.direction, orderType: prefs.orderType,
-      balance: e.v.balance, riskPct: e.v.riskPct, dollarRisk: e.lot.rounded * (e.v.sl + e.v.friction) * e.pip.value,
+      balance: e.v.balance, riskPct: e.lotUSD / e.v.balance * 100, dollarRisk: e.lot.rounded * (e.v.sl + e.v.friction) * e.pip.value,
       slPips: e.v.sl, tpPips: e.v.tp, frictionPips: e.v.friction,
       pipValue: e.pip.value, conversionRate: prefs.rates[quote] || null,
       lotsExact: e.lot.exact, lots: e.lot.rounded,

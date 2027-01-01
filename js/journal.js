@@ -29,24 +29,24 @@ const Config = {
     am: { title: 'Daily · Morning (PHT)', reset: 'day', items: [
       'Pre-session rollover and news check',
       'Save the current FXD snapshot',
-      'Review shortlisted charts for ADR and 50-pip space',
+      'Review shortlisted charts for a TP of at least 50 pips',
       'Place or prune pending orders'] },
     pm: { title: 'Daily · Before Sleep (PHT)', reset: 'day', items: [
       'Check the latest FXD snapshot and overnight news',
       'Prune pending orders that no longer qualify',
-      'Check total risk across pending and open trades',
+      'If triggered risk reached 2%, cancel the remaining pending orders',
       'Confirm stops and targets against the trade plan',
       'Review open positions if the saved direction changes'] },
     gate: { title: '9-Point Pre-Trade Execution Gate', reset: 'day', items: [
-      'Outside the rollover window; no Tier-1 news about to hit these currencies',
-      'Confirm FXD FINAL direction and minimum gap',
-      'Review H4 / H1 and the snapshot time',
-      'Entry is at a marked level (PWH/PWL, PMH/PML or D1 flip zone)',
-      'Structural SL is defined before entry',
-      'TP ≥ 50 pips and R:R meets its bracket',
-      'ADR has room (TP ≤ 70% of remaining), or classed as Multi-Day Swing',
-      'Lot size calculated at planned risk (1% default)',
-      'Per-currency exposure stays within the cap'] }
+      'Outside the rollover window (wide spreads)',
+      'FXD FINAL direction and minimum gap confirmed; typed scores double-checked',
+      'Buy at support or sell at resistance; no chasing a breakout',
+      'TP is at the next structure and at least 50 pips',
+      'SL fits the TP bracket (TP ÷ 2, 3, 4 or 5)',
+      'Lot is at most 0.01 per $1,000',
+      'Triggered trades stay within 2% total if this one fills',
+      'No triggered trade already on the same currency',
+      'SL and TP are set on the order'] }
   }
 };
 
@@ -171,7 +171,7 @@ const Trade = {
     if (failed('corr')) out.push('Over-cap correlation');
     if (failed('fxd')) out.push('Outside FXD bias');
     if (failed('matrix')) out.push('Against D1 bias');
-    if (t.riskPct > 2) out.push('Risk above limit');
+    if (t.riskPct > 2 || failed('aggregate')) out.push('Risk above limit');
     return out;
   }
 };

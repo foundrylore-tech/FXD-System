@@ -108,7 +108,7 @@ test('Paste → plan → guarded size → pending → journal → revised bias',
   act('add');
   assert.equal(WagFXRisk.Store.trades().list.length,0);
   change('riskPct','1');
-  const other={id:'other',symbol:'AUDJPY',direction:'LONG',riskPct:1.2,status:'Open'};
+  const other={id:'other',symbol:'AUDJPY',direction:'LONG',riskPct:1.8,status:'Open'};
   WagFXRisk.Store.saveTrades([other]);risk.refresh();
   assert.equal(risk.evaluate().gates.find(x=>x.id==='aggregate').status,'FAIL');
   act('add');
@@ -388,16 +388,34 @@ test('Quick log rejects invalid values and failed writes leave exposure untouche
   assert.match(role('warnings').innerHTML,/Cannot read/);
 });
 
-test('Trade setup preserves capped SL estimate and keeps reservation separate', t=>{
+test('Trade setup reserves the real risk of the capped lot, costs included', t=>{
   const {role,change,act,list} = orderManager(t);
   for (const [k,v] of Object.entries({riskPct:1,sl:40,friction:2,tp:80})) change(k,String(v));
   act('add');
   const row=list()[0];
   assert.equal(row.lots,0.06);
-  assert.equal(row.riskUSD,60);
+  assert.ok(Math.abs(row.riskUSD-25.2)<1e-9); // not the 1% ($60) typed as the max
   assert.ok(Math.abs(row.stopUSD-25.2)<1e-9);
   assert.match(role('summary').innerHTML,/25\.20 pending/);
-  assert.match(role('tracked').textContent,/1% combined/);
+  assert.match(role('tracked').textContent,/0\.42% combined/);
+});
+
+test('A blank SL follows the TP and ADR may be left out', t => {
+  const {risk,change,act,values,controls} = setupGuard(t);
+  for (const [k,v] of Object.entries({balance:6000,riskPct:1,friction:2})) change(k,String(v));
+  for (const [tp,sl] of [[80,40],[150,50],[300,60]]) {
+    change('tp',String(tp));
+    assert.equal(risk.evaluate().v.sl,sl);
+    assert.equal(controls.get('[data-k=sl]').placeholder,String(sl));
+  }
+  change('tp','40');
+  assert.equal(risk.evaluate().autoSl,null);
+  change('tp','150');
+  assert.equal(risk.evaluate().gates.some(g=>g.id==='adr'),false);
+  act('journal');
+  assert.equal(JSON.parse(values.get('wagfx_journal_v1'))[0].slPips,50);
+  change('tp','450');
+  assert.match(risk.evaluate().gates.find(g=>g.id==='rr').text,/400 pips/);
 });
 
 test('Edit opens Quick add, updates the same record and cancels without modifying risk', t=>{
